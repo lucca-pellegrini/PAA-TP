@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 #pragma once
 
 #include <stdbool.h>
@@ -140,5 +142,4 @@ int qs_parse_last_warning_count(void);
 void qs_parse_set_quiet(bool quiet);
 
 [[nodiscard("evaluated vector must be freed with qs_vec_free")]]
-QsVec qs_vexpr_eval(const QsVecExpr *expr, size_t target_n, const QsSimPlan *plan,
-		    uint64_t run_seed);
+QsVec qs_vexpr_eval(const QsVecExpr *expr, size_t target_n, const QsSimPlan *plan, uint64_t run_seed);

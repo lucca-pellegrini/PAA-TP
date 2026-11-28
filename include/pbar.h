@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 #pragma once
-#ifndef PBAR_H
-#define PBAR_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,5 +18,3 @@ typedef struct {
 void qs_pbar_init(QsPbar *pb, size_t total, uint32_t width, bool enabled);
 void qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double last_ns);
 void qs_pbar_finish(QsPbar *pb, const char *summary_label);
-
-#endif // !PBAR_H

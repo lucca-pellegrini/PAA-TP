@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 /*
  * Reentrant Flex scanner for the *.qs simulation DSL.
  *

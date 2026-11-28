@@ -5,18 +5,19 @@
 
 #include "pbar.h"
 
-static uint64_t monotonic_ns(void)
+static uint64_t
+monotonic_ns(void)
 {
 	struct timespec ts = { 0 };
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
-void qs_pbar_init(QsPbar *pb, size_t total, uint32_t width, bool enabled)
+void
+qs_pbar_init(QsPbar *pb, size_t total, uint32_t width, bool enabled)
 {
-	if (pb == nullptr) {
+	if (pb == nullptr)
 		return;
-	}
 
 	pb->total = total;
 	pb->current = 0;
@@ -26,31 +27,27 @@ void qs_pbar_init(QsPbar *pb, size_t total, uint32_t width, bool enabled)
 	pb->enabled = enabled;
 }
 
-void qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double last_ns)
+void
+qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double last_ns)
 {
-	if (pb == nullptr) {
+	if (pb == nullptr)
 		return;
-	}
 
 	pb->current = current;
-	if (!pb->enabled) {
+	if (!pb->enabled)
 		return;
-	}
 
 	constexpr uint64_t throttle_ns = 16000000ULL;
 	uint64_t now = monotonic_ns();
-	if (current < pb->total && pb->last_render_ns != 0 &&
-	    (now - pb->last_render_ns) < throttle_ns) {
+	if (current < pb->total && pb->last_render_ns != 0 && (now - pb->last_render_ns) < throttle_ns)
 		return;
-	}
 	pb->last_render_ns = now;
 
 	double pct = pb->total > 0 ? (double)current / (double)pb->total : 1.0;
-	if (pct < 0.0) {
+	if (pct < 0.0)
 		pct = 0.0;
-	} else if (pct > 1.0) {
+	else if (pct > 1.0)
 		pct = 1.0;
-	}
 
 	uint32_t width = pb->width > 0 ? pb->width : 36U;
 	uint32_t num_eighth_blocks = (uint32_t)(pct * (double)(width * 8U));
@@ -93,29 +90,27 @@ void qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double
 	}
 
 	double elapsed_s = (double)(now - pb->start_ns) / 1e9;
-	fprintf(stderr, "\342\224\234 %5.1f%% [%zu/%zu] %.2fs", pct * 100.0, current, pb->total,
-		elapsed_s);
+	fprintf(stderr, "\342\224\234 %5.1f%% [%zu/%zu] %.2fs", pct * 100.0, current, pb->total, elapsed_s);
 
 	if (status_label != nullptr && status_label[0] != '\0') {
-		if (last_ns >= 1e6) {
+		if (last_ns >= 1e6)
 			fprintf(stderr, " | %s (%.2f ms)", status_label, last_ns / 1e6);
-		} else if (last_ns >= 1e3) {
+		else if (last_ns >= 1e3)
 			fprintf(stderr, " | %s (%.2f us)", status_label, last_ns / 1e3);
-		} else if (last_ns > 0.0) {
+		else if (last_ns > 0.0)
 			fprintf(stderr, " | %s (%.0f ns)", status_label, last_ns);
-		} else {
+		else
 			fprintf(stderr, " | %s", status_label);
-		}
 	}
 
 	fflush(stderr);
 }
 
-void qs_pbar_finish(QsPbar *pb, const char *summary_label)
+void
+qs_pbar_finish(QsPbar *pb, const char *summary_label)
 {
-	if (pb == nullptr || !pb->enabled) {
+	if (pb == nullptr || !pb->enabled)
 		return;
-	}
 
 	pb->last_render_ns = 0;
 	qs_pbar_update(pb, pb->total, summary_label != nullptr ? summary_label : "done", 0.0);

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 #pragma once
-#ifndef UI_H
-#define UI_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -53,5 +51,3 @@ void qs_ui_destroy(QsUi *ui);
 
 [[nodiscard]]
 bool qs_ui_is_tui(const QsUi *ui);
-
-#endif // !UI_H

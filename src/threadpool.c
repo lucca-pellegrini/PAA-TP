@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 #include "threadpool.h"
 #include "util.h"
 
@@ -37,22 +39,22 @@ struct QsThreadPool {
 	bool stop;
 };
 
-bool qs_pin_current_thread(int cpu_id)
+bool
+qs_pin_current_thread(int cpu_id)
 {
-	if (cpu_id < 0 || cpu_id >= CPU_SETSIZE) {
+	if (cpu_id < 0 || cpu_id >= CPU_SETSIZE)
 		return false;
-	}
 	cpu_set_t cpuset;
 	CPU_ZERO(&cpuset);
 	CPU_SET((size_t)cpu_id, &cpuset);
 	return sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) == 0;
 }
 
-static bool pop_task_locked(QsThreadPool *pool, QsTask *out)
+static bool
+pop_task_locked(QsThreadPool *pool, QsTask *out)
 {
-	if (pool->count == 0) {
+	if (pool->count == 0)
 		return false;
-	}
 	*out = pool->queue[pool->head];
 	pool->head = (pool->head + 1) % pool->cap;
 	pool->count--;
@@ -60,7 +62,8 @@ static bool pop_task_locked(QsThreadPool *pool, QsTask *out)
 	return true;
 }
 
-static void finish_task(QsThreadPool *pool)
+static void
+finish_task(QsThreadPool *pool)
 {
 	if (atomic_fetch_sub_explicit(&pool->in_flight, 1, memory_order_acq_rel) == 1) {
 		mtx_lock(&pool->mtx);
@@ -69,21 +72,20 @@ static void finish_task(QsThreadPool *pool)
 	}
 }
 
-static int worker_main(void *arg)
+static int
+worker_main(void *arg)
 {
 	QsWorker *worker = (QsWorker *)arg;
 	QsThreadPool *pool = worker->pool;
 
-	if (worker->cpu_id >= 0) {
+	if (worker->cpu_id >= 0)
 		(void)qs_pin_current_thread(worker->cpu_id);
-	}
 
 	for (;;) {
 		QsTask task = { 0 };
 		mtx_lock(&pool->mtx);
-		while (pool->count == 0 && !pool->stop) {
+		while (pool->count == 0 && !pool->stop)
 			cnd_wait(&pool->work_cv, &pool->mtx);
-		}
 		if (pool->count == 0 && pool->stop) {
 			mtx_unlock(&pool->mtx);
 			break;
@@ -97,7 +99,8 @@ static int worker_main(void *arg)
 	return 0;
 }
 
-QsThreadPool *qs_threadpool_create(size_t num_threads, const int *pin_cpus, size_t num_pin_cpus)
+QsThreadPool *
+qs_threadpool_create(size_t num_threads, const int *pin_cpus, size_t num_pin_cpus)
 {
 	ERRNOCHECK(num_threads == 0, EINVAL, err_null);
 
@@ -118,10 +121,8 @@ QsThreadPool *qs_threadpool_create(size_t num_threads, const int *pin_cpus, size
 
 	for (size_t i = 0; i < num_threads; i++) {
 		pool->workers[i].pool = pool;
-		pool->workers[i].cpu_id =
-			(pin_cpus != nullptr && num_pin_cpus > 0) ? pin_cpus[i % num_pin_cpus] : -1;
-		if (thrd_create(&pool->workers[i].thread, worker_main, &pool->workers[i]) !=
-		    thrd_success) {
+		pool->workers[i].cpu_id = (pin_cpus != nullptr && num_pin_cpus > 0) ? pin_cpus[i % num_pin_cpus] : -1;
+		if (thrd_create(&pool->workers[i].thread, worker_main, &pool->workers[i]) != thrd_success) {
 			errno = EAGAIN;
 			goto err_threads;
 		}
@@ -135,11 +136,9 @@ err_threads:
 	pool->stop = true;
 	cnd_broadcast(&pool->work_cv);
 	mtx_unlock(&pool->mtx);
-	for (size_t i = 0; i < num_threads; i++) {
-		if (pool->workers[i].started) {
+	for (size_t i = 0; i < num_threads; i++)
+		if (pool->workers[i].started)
 			thrd_join(pool->workers[i].thread, nullptr);
-		}
-	}
 	cnd_destroy(&pool->done_cv);
 err_work_cv:
 	cnd_destroy(&pool->work_cv);
@@ -155,11 +154,11 @@ err_null:
 	return nullptr;
 }
 
-void qs_threadpool_destroy(QsThreadPool *pool)
+void
+qs_threadpool_destroy(QsThreadPool *pool)
 {
-	if (pool == nullptr) {
+	if (pool == nullptr)
 		return;
-	}
 
 	qs_threadpool_wait_all(pool);
 
@@ -168,11 +167,9 @@ void qs_threadpool_destroy(QsThreadPool *pool)
 	cnd_broadcast(&pool->work_cv);
 	mtx_unlock(&pool->mtx);
 
-	for (size_t i = 0; i < pool->num_threads; i++) {
-		if (pool->workers[i].started) {
+	for (size_t i = 0; i < pool->num_threads; i++)
+		if (pool->workers[i].started)
 			thrd_join(pool->workers[i].thread, nullptr);
-		}
-	}
 
 	cnd_destroy(&pool->done_cv);
 	cnd_destroy(&pool->work_cv);
@@ -182,11 +179,11 @@ void qs_threadpool_destroy(QsThreadPool *pool)
 	free(pool);
 }
 
-bool qs_threadpool_submit(QsThreadPool *pool, QsTaskFn fn, void *arg)
+bool
+qs_threadpool_submit(QsThreadPool *pool, QsTaskFn fn, void *arg)
 {
-	if (fn == nullptr) {
+	if (fn == nullptr)
 		return false;
-	}
 	if (pool == nullptr) {
 		fn(arg);
 		return true;
@@ -217,11 +214,11 @@ bool qs_threadpool_submit(QsThreadPool *pool, QsTaskFn fn, void *arg)
 	return true;
 }
 
-void qs_threadpool_wait_all(QsThreadPool *pool)
+void
+qs_threadpool_wait_all(QsThreadPool *pool)
 {
-	if (pool == nullptr) {
+	if (pool == nullptr)
 		return;
-	}
 
 	mtx_lock(&pool->mtx);
 	while (atomic_load_explicit(&pool->in_flight, memory_order_acquire) > 0) {
@@ -238,20 +235,22 @@ void qs_threadpool_wait_all(QsThreadPool *pool)
 	mtx_unlock(&pool->mtx);
 }
 
-size_t qs_threadpool_num_threads(const QsThreadPool *pool)
+size_t
+qs_threadpool_num_threads(const QsThreadPool *pool)
 {
 	return pool != nullptr ? pool->num_threads : 0;
 }
 
-size_t qs_threadpool_pending_tasks(const QsThreadPool *pool)
+size_t
+qs_threadpool_pending_tasks(const QsThreadPool *pool)
 {
 	return pool != nullptr ? atomic_load_explicit(&pool->pending, memory_order_relaxed) : 0;
 }
 
-int qs_threadpool_worker_cpu(const QsThreadPool *pool, size_t worker_idx)
+int
+qs_threadpool_worker_cpu(const QsThreadPool *pool, size_t worker_idx)
 {
-	if (pool == nullptr || worker_idx >= pool->num_threads) {
+	if (pool == nullptr || worker_idx >= pool->num_threads)
 		return -1;
-	}
 	return pool->workers[worker_idx].cpu_id;
 }

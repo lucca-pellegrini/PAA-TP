@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 /*
  * Driver, diagnostics, and evaluator for the *.qs simulation DSL.
  */
@@ -23,7 +25,8 @@ static int g_last_warning_count = 0;
 
 /* ── Identifier normalization ─────────────────────────────────────── */
 
-void qs_ident_normalize(char *s)
+void
+qs_ident_normalize(char *s)
 {
 	if (!s)
 		return;
@@ -44,7 +47,8 @@ void qs_ident_normalize(char *s)
 #define ANSI_RED "\x1b[31m"
 #define ANSI_YELLOW "\x1b[33m"
 
-static bool diagnostics_enabled(const QsParseContext *ctx)
+static bool
+diagnostics_enabled(const QsParseContext *ctx)
 {
 	const char *shut_up = getenv("__QS_PARSER_SHUT_UP");
 
@@ -53,7 +57,8 @@ static bool diagnostics_enabled(const QsParseContext *ctx)
 	return ctx && !ctx->quiet;
 }
 
-static const char *line_at(const char *src, int line, size_t *out_len)
+static const char *
+line_at(const char *src, int line, size_t *out_len)
 {
 	if (!src || line < 1) {
 		*out_len = 0;
@@ -78,8 +83,8 @@ static const char *line_at(const char *src, int line, size_t *out_len)
 	return p;
 }
 
-static void print_snippet(const QsParseContext *ctx, const QS_YYLTYPE *loc, const char *color,
-			  const char *kind, const char *msg)
+static void
+print_snippet(const QsParseContext *ctx, const QS_YYLTYPE *loc, const char *color, const char *kind, const char *msg)
 {
 	if (!ctx || !loc || !ctx->source_buf)
 		return;
@@ -91,8 +96,7 @@ static void print_snippet(const QsParseContext *ctx, const QS_YYLTYPE *loc, cons
 	if (first < 1)
 		first = 1;
 
-	fprintf(stderr, "%s:%d: %s%s%s %s%s%s\n", ctx->filename ? ctx->filename : "<input>", line,
-		ANSI_BOLD, color, kind, ANSI_RESET, msg, ANSI_RESET);
+	fprintf(stderr, "%s:%d: %s%s%s %s%s%s\n", ctx->filename ? ctx->filename : "<input>", line, ANSI_BOLD, color, kind, ANSI_RESET, msg, ANSI_RESET);
 
 	for (int ln = first; ln <= last; ln++) {
 		size_t len = 0;
@@ -111,15 +115,15 @@ static void print_snippet(const QsParseContext *ctx, const QS_YYLTYPE *loc, cons
 			fprintf(stderr, "%s     |%s ", ANSI_DIM, ANSI_RESET);
 			for (int i = 1; i < col; i++)
 				fputc(' ', stderr);
-			fprintf(stderr, "%s^%s %s%s:%s %s\n", color && *color ? color : "",
-				ANSI_RESET, ANSI_BOLD, kind, ANSI_RESET, msg);
+			fprintf(stderr, "%s^%s %s%s:%s %s\n", color && *color ? color : "", ANSI_RESET, ANSI_BOLD, kind, ANSI_RESET, msg);
 		} else {
 			fprintf(stderr, "%.*s\n", (int)len, text);
 		}
 	}
 }
 
-void qs_parse_print_error(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *msg)
+void
+qs_parse_print_error(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *msg)
 {
 	if (diagnostics_enabled(ctx))
 		print_snippet(ctx, loc, ANSI_RED, "error", msg);
@@ -127,7 +131,8 @@ void qs_parse_print_error(QsParseContext *ctx, const struct QS_YYLTYPE *loc, con
 		ctx->errors++;
 }
 
-void qs_parse_print_warning(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *msg)
+void
+qs_parse_print_warning(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *msg)
 {
 	if (diagnostics_enabled(ctx))
 		print_snippet(ctx, loc, ANSI_YELLOW, "warning", msg);
@@ -135,7 +140,8 @@ void qs_parse_print_warning(QsParseContext *ctx, const struct QS_YYLTYPE *loc, c
 		ctx->warnings++;
 }
 
-void qs_parse_error_at(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *fmt, ...)
+void
+qs_parse_error_at(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *fmt, ...)
 {
 	char msg[QS_MAX_LINE];
 	va_list ap;
@@ -147,7 +153,8 @@ void qs_parse_error_at(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const 
 	qs_parse_print_error(ctx, loc, msg);
 }
 
-void qs_parse_warning_at(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *fmt, ...)
+void
+qs_parse_warning_at(QsParseContext *ctx, const struct QS_YYLTYPE *loc, const char *fmt, ...)
 {
 	char msg[QS_MAX_LINE];
 	va_list ap;
@@ -161,7 +168,8 @@ void qs_parse_warning_at(QsParseContext *ctx, const struct QS_YYLTYPE *loc, cons
 
 /* ── Plan lifetime ────────────────────────────────────────────────── */
 
-void qs_sim_plan_init(QsSimPlan *plan)
+void
+qs_sim_plan_init(QsSimPlan *plan)
 {
 	if (!plan)
 		return;
@@ -172,7 +180,8 @@ void qs_sim_plan_init(QsSimPlan *plan)
 	plan->host.enable_pmu = true; /* degrades per counter when unavailable */
 }
 
-void qs_sim_plan_destroy(QsSimPlan *plan)
+void
+qs_sim_plan_destroy(QsSimPlan *plan)
 {
 	if (!plan)
 		return;
@@ -189,7 +198,8 @@ void qs_sim_plan_destroy(QsSimPlan *plan)
 
 /* ── Expression allocation / ownership ───────────────────────────── */
 
-QsVecExpr *qs_vexpr_alloc(QsVecExprKind kind)
+QsVecExpr *
+qs_vexpr_alloc(QsVecExprKind kind)
 {
 	QsVecExpr *e = calloc(1, sizeof(*e));
 
@@ -205,7 +215,8 @@ QsVecExpr *qs_vexpr_alloc(QsVecExprKind kind)
 	return e;
 }
 
-void qs_vexpr_free(QsVecExpr *expr)
+void
+qs_vexpr_free(QsVecExpr *expr)
 {
 	if (!expr)
 		return;
@@ -214,12 +225,14 @@ void qs_vexpr_free(QsVecExpr *expr)
 	free(expr);
 }
 
-void qs_vexpr_destroy(QsVecExpr *expr)
+void
+qs_vexpr_destroy(QsVecExpr *expr)
 {
 	qs_vexpr_free(expr);
 }
 
-QsVecExpr *qs_vexpr_clone(const QsVecExpr *src)
+QsVecExpr *
+qs_vexpr_clone(const QsVecExpr *src)
 {
 	if (!src)
 		return nullptr;
@@ -236,7 +249,8 @@ QsVecExpr *qs_vexpr_clone(const QsVecExpr *src)
 
 /* ── Evaluation ───────────────────────────────────────────────────── */
 
-static QsVec vec_from_ptr(QsVec *p)
+static QsVec
+vec_from_ptr(QsVec *p)
 {
 	QsVec out = { 0 };
 
@@ -247,7 +261,8 @@ static QsVec vec_from_ptr(QsVec *p)
 	return out;
 }
 
-static size_t resolve_len(const QsSizeSpec *size, size_t target_n)
+static size_t
+resolve_len(const QsSizeSpec *size, size_t target_n)
 {
 	if (size->is_relative) {
 		double n = (double)target_n * size->n_scale;
@@ -257,25 +272,22 @@ static size_t resolve_len(const QsSizeSpec *size, size_t target_n)
 	return size->fixed_len;
 }
 
-static QsVec eval_expr(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan,
-		       uint64_t run_seed, int depth);
+static QsVec eval_expr(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan, uint64_t run_seed, int depth);
 
-static QsVec eval_var(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan, uint64_t run_seed,
-		      int depth)
+static QsVec
+eval_var(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan, uint64_t run_seed, int depth)
 {
 	if (!plan || depth > 32)
 		return (QsVec){ 0 };
 
-	for (size_t i = 0; i < plan->num_bindings; i++) {
+	for (size_t i = 0; i < plan->num_bindings; i++)
 		if (strcmp(plan->bindings[i].name, e->var_name) == 0)
-			return eval_expr(plan->bindings[i].expr, target_n, plan, run_seed,
-					 depth + 1);
-	}
+			return eval_expr(plan->bindings[i].expr, target_n, plan, run_seed, depth + 1);
 	return (QsVec){ 0 };
 }
 
-static QsVec eval_binary(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan,
-			 uint64_t run_seed, int depth)
+static QsVec
+eval_binary(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan, uint64_t run_seed, int depth)
 {
 	QsVec a = eval_expr(e->left, target_n, plan, run_seed, depth + 1);
 	QsVec b = eval_expr(e->right, target_n, plan, run_seed, depth + 1);
@@ -300,22 +312,20 @@ static QsVec eval_binary(const QsVecExpr *e, size_t target_n, const QsSimPlan *p
 	return vec_from_ptr(r);
 }
 
-static QsVec eval_expr(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan,
-		       uint64_t run_seed, int depth)
+static QsVec
+eval_expr(const QsVecExpr *e, size_t target_n, const QsSimPlan *plan, uint64_t run_seed, int depth)
 {
 	if (!e || depth > 64)
 		return (QsVec){ 0 };
 
 	size_t n = resolve_len(&e->size, target_n);
-	uint64_t seed = e->has_seed ? (e->seed ^ (run_seed * 0x9E3779B97F4A7C15ULL)) :
-				      (run_seed ? run_seed : e->seed);
+	uint64_t seed = e->has_seed ? (e->seed ^ (run_seed * 0x9E3779B97F4A7C15ULL)) : (run_seed ? run_seed : e->seed);
 
 	switch (e->kind) {
 	case QS_VEXPR_RANDOM:
 		return vec_from_ptr(qs_vec_preset_random(n, e->min_val, e->max_val, seed));
 	case QS_VEXPR_SORTED:
-		return vec_from_ptr(
-			qs_vec_preset_sorted(n, e->order, e->min_val, e->step ? e->step : 1));
+		return vec_from_ptr(qs_vec_preset_sorted(n, e->order, e->min_val, e->step ? e->step : 1));
 	case QS_VEXPR_REVERSE:
 		if (e->step <= 1)
 			return vec_from_ptr(qs_vec_preset_reverse(n));
@@ -351,10 +361,8 @@ static QsVec eval_expr(const QsVecExpr *e, size_t target_n, const QsSimPlan *pla
 	}
 	case QS_VEXPR_SLICE: {
 		QsVec a = eval_expr(e->left, target_n, plan, run_seed, depth + 1);
-		size_t lo = e->slice_rel ? (size_t)((double)a.len * e->slice_start_ratio) :
-					   e->slice_start;
-		size_t hi = e->slice_rel ? (size_t)((double)a.len * e->slice_end_ratio) :
-					   e->slice_end;
+		size_t lo = e->slice_rel ? (size_t)((double)a.len * e->slice_start_ratio) : e->slice_start;
+		size_t hi = e->slice_rel ? (size_t)((double)a.len * e->slice_end_ratio) : e->slice_end;
 		QsVec *r = qs_vec_slice(&a, lo, hi);
 
 		free(a.data);
@@ -366,22 +374,24 @@ static QsVec eval_expr(const QsVecExpr *e, size_t target_n, const QsSimPlan *pla
 	return (QsVec){ 0 };
 }
 
-QsVec qs_vexpr_eval(const QsVecExpr *expr, size_t target_n, const QsSimPlan *plan,
-		    uint64_t run_seed)
+QsVec
+qs_vexpr_eval(const QsVecExpr *expr, size_t target_n, const QsSimPlan *plan, uint64_t run_seed)
 {
 	return eval_expr(expr, target_n, plan, run_seed, 0);
 }
 
 /* ── Parsing entry points ─────────────────────────────────────────── */
 
-static bool parser_quiet(void)
+static bool
+parser_quiet(void)
 {
 	const char *shut_up = getenv("__QS_PARSER_SHUT_UP");
 
 	return g_parser_quiet || (shut_up && *shut_up);
 }
 
-static int parse_buffer(const char *src, size_t len, const char *filename, QsSimPlan *plan)
+static int
+parse_buffer(const char *src, size_t len, const char *filename, QsSimPlan *plan)
 {
 	QsParseContext ctx = {
 		.filename = filename,
@@ -397,8 +407,7 @@ static int parse_buffer(const char *src, size_t len, const char *filename, QsSim
 
 	if (yylex_init(&scanner) != 0) {
 		if (!ctx.quiet)
-			fprintf(stderr, "error: cannot initialise scanner for '%s'\n",
-				filename ? filename : "<input>");
+			fprintf(stderr, "error: cannot initialise scanner for '%s'\n", filename ? filename : "<input>");
 		return -1;
 	}
 
@@ -421,17 +430,18 @@ static int parse_buffer(const char *src, size_t len, const char *filename, QsSim
 	return 0;
 }
 
-int qs_parse_string(const char *src, const char *virtual_filename, QsSimPlan *plan)
+int
+qs_parse_string(const char *src, const char *virtual_filename, QsSimPlan *plan)
 {
 	if (!src || !plan) {
 		errno = EINVAL;
 		return -1;
 	}
-	return parse_buffer(src, strlen(src), virtual_filename ? virtual_filename : "<string>",
-			    plan);
+	return parse_buffer(src, strlen(src), virtual_filename ? virtual_filename : "<string>", plan);
 }
 
-int qs_parse_file(const char *path, QsSimPlan *plan)
+int
+qs_parse_file(const char *path, QsSimPlan *plan)
 {
 	if (!path || !plan) {
 		errno = EINVAL;
@@ -469,12 +479,14 @@ int qs_parse_file(const char *path, QsSimPlan *plan)
 	return rc;
 }
 
-int qs_parse_last_warning_count(void)
+int
+qs_parse_last_warning_count(void)
 {
 	return g_last_warning_count;
 }
 
-void qs_parse_set_quiet(bool quiet)
+void
+qs_parse_set_quiet(bool quiet)
 {
 	g_parser_quiet = quiet;
 }

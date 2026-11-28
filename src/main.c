@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 #include "jit.h"
 #include "metrics.h"
 #include "parser.h"
@@ -15,7 +17,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
-static void mkdir_parents(const char *file_path)
+static void
+mkdir_parents(const char *file_path)
 {
 	if (!file_path)
 		return;
@@ -30,7 +33,8 @@ static void mkdir_parents(const char *file_path)
 	}
 }
 
-static size_t count_plan_steps(const QsSimPlan *plan)
+static size_t
+count_plan_steps(const QsSimPlan *plan)
 {
 	size_t total = 0;
 	size_t default_reps = plan->host.repetitions > 0 ? plan->host.repetitions : 5;
@@ -68,7 +72,8 @@ typedef struct {
 	size_t n_files;
 } CliArgs;
 
-static void print_usage(const char *prog)
+static void
+print_usage(const char *prog)
 {
 	fprintf(stderr,
 		"Usage: %s [options] <simulation.qs> [more.qs ...]\n"
@@ -83,8 +88,8 @@ static void print_usage(const char *prog)
 		prog);
 }
 
-static int run_simulation_file(const char *sim_path, const CliArgs *cli,
-			       const QsHostInfo *host_info, QsJitCache *jit_cache, QsUi *ui)
+static int
+run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *host_info, QsJitCache *jit_cache, QsUi *ui)
 {
 	QsSimPlan *plan = calloc(1, sizeof(*plan));
 	if (!plan)
@@ -101,28 +106,21 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 		return 0;
 	}
 
-	if (plan->host.num_pin_cpus > 0) {
+	if (plan->host.num_pin_cpus > 0)
 		(void)qs_pin_current_thread(plan->host.pin_cpus[0]);
-	} else {
+	else
 		(void)qs_pin_current_thread(0);
-	}
 
 	size_t max_threads = 1;
-	for (size_t vi = 0; vi < plan->num_variants; vi++) {
-		if (plan->variants[vi].cfg.exec_mode == QS_EXEC_PARALLEL &&
-		    plan->variants[vi].cfg.parallel_threshold > max_threads) {
+	for (size_t vi = 0; vi < plan->num_variants; vi++)
+		if (plan->variants[vi].cfg.exec_mode == QS_EXEC_PARALLEL && plan->variants[vi].cfg.parallel_threshold > max_threads)
 			max_threads = plan->variants[vi].cfg.parallel_threshold;
-		}
-	}
 
 	QsThreadPool *pool = nullptr;
-	if (max_threads > 1) {
-		pool = qs_threadpool_create(max_threads, plan->host.pin_cpus,
-					    plan->host.num_pin_cpus);
-	}
+	if (max_threads > 1)
+		pool = qs_threadpool_create(max_threads, plan->host.pin_cpus, plan->host.num_pin_cpus);
 
-	size_t llc_bytes = host_info->l3_bytes > 0 ? host_info->l3_bytes :
-						     (32ULL * 1024ULL * 1024ULL);
+	size_t llc_bytes = host_info->l3_bytes > 0 ? host_info->l3_bytes : (32ULL * 1024ULL * 1024ULL);
 	QsMetricsCtx *metrics = qs_metrics_create(plan->host.enable_pmu, llc_bytes);
 	if (!metrics) {
 		qs_threadpool_destroy(pool);
@@ -139,23 +137,20 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 	for (size_t bi = 0; bi < plan->num_benchmarks; bi++) {
 		const QsBenchmarkSpec *bm = &plan->benchmarks[bi];
 		size_t reps = bm->repetitions > 0 ? bm->repetitions : default_reps;
-		bool bm_cold_cache = (bm->cold_cache_override >= 0) ?
-					     (bool)bm->cold_cache_override :
-					     plan->host.cold_cache;
+		bool bm_cold_cache = (bm->cold_cache_override >= 0) ? (bool)bm->cold_cache_override : plan->host.cold_cache;
 
 		FILE *csv_fp = nullptr;
 		if (bm->output_csv[0] != '\0') {
 			mkdir_parents(bm->output_csv);
 			csv_fp = fopen(bm->output_csv, "w");
 			if (csv_fp) {
-				fprintf(csv_fp,
-					"benchmark,dataset,variant,partition,pivot,cutoff,"
-					"small_sort,execution,threads,n,repetitions,sorted_ok,"
-					"depth_exceeded,max_depth,comparisons,swaps,moves,"
-					"mean_ns,stddev_ns,min_ns,max_ns,mean_ms,mean_us,"
-					"mean_cycles,mean_instructions,ipc,mean_branches,"
-					"mean_branch_misses,branch_miss_pct,mean_l1d_misses,"
-					"mean_llc_misses,jit_hash\n");
+				fprintf(csv_fp, "benchmark,dataset,variant,partition,pivot,cutoff,"
+						"small_sort,execution,threads,n,repetitions,sorted_ok,"
+						"depth_exceeded,max_depth,comparisons,swaps,moves,"
+						"mean_ns,stddev_ns,min_ns,max_ns,mean_ms,mean_us,"
+						"mean_cycles,mean_instructions,ipc,mean_branches,"
+						"mean_branch_misses,branch_miss_pct,mean_l1d_misses,"
+						"mean_llc_misses,jit_hash\n");
 			}
 		}
 
@@ -185,10 +180,8 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 
 				bool gen_ok = true;
 				for (size_t r = 0; r < reps; r++) {
-					uint64_t seed_override =
-						(r == 0) ? 0 : (0x9E3779B97F4A7C15ULL * (r + 1));
-					rep_vecs[r] =
-						qs_vexpr_eval(ds->expr, n, plan, seed_override);
+					uint64_t seed_override = (r == 0) ? 0 : (0x9E3779B97F4A7C15ULL * (r + 1));
+					rep_vecs[r] = qs_vexpr_eval(ds->expr, n, plan, seed_override);
 					if (n > 0 && !rep_vecs[r].data) {
 						gen_ok = false;
 						break;
@@ -214,9 +207,8 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 						continue;
 
 					QsJitOptions jopts = var->jit;
-					if (cli->force_static_jit) {
+					if (cli->force_static_jit)
 						jopts = qs_jit_options_default();
-					}
 
 					const QsJitModule *mod = qs_jit_acquire(jit_cache, &jopts);
 					if (!mod)
@@ -225,18 +217,14 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 					QsConfig cfg = var->cfg;
 					cfg.pool = pool;
 					cfg.seed = 0xC0FFEE123456ULL;
-					size_t threads = (cfg.exec_mode == QS_EXEC_PARALLEL &&
-							  cfg.parallel_threshold > 0) ?
-								 cfg.parallel_threshold :
-								 1;
+					size_t threads = (cfg.exec_mode == QS_EXEC_PARALLEL && cfg.parallel_threshold > 0) ? cfg.parallel_threshold : 1;
 
 					/* Warmup passes */
 					for (size_t w = 0; w < warmup; w++) {
 						QsVec *work = qs_vec_clone(&rep_vecs[0]);
 						if (work) {
 							QsRunStats st = { 0 };
-							(void)mod->run_clean(work->data, work->len,
-									     &cfg, &st);
+							(void)mod->run_clean(work->data, work->len, &cfg, &st);
 							qs_vec_destroy(work);
 						}
 						completed_steps++;
@@ -271,8 +259,7 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 						QsRunStats clean_st = { 0 };
 
 						qs_metrics_begin(metrics);
-						(void)mod->run_clean(work->data, work->len, &cfg,
-								     &clean_st);
+						(void)mod->run_clean(work->data, work->len, &cfg, &clean_st);
 						QsPerfSnapshot snap = qs_metrics_end(metrics);
 
 						if (clean_st.depth_limit_exceeded)
@@ -281,15 +268,13 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 							max_depth_obs = clean_st.max_depth_reached;
 
 						if (!clean_st.depth_limit_exceeded &&
-						    !qs_vec_verify(work->data, work->len, cfg.order,
-								   rep_vecs[r].multiset_hash)) {
+						    !qs_vec_verify(work->data, work->len, cfg.order, rep_vecs[r].multiset_hash)) {
 							all_sorted = false;
 							fprintf(stderr,
 								"[error] sort verification failed: "
 								"benchmark=%s dataset=%s variant=%s "
 								"n=%zu rep=%zu\n",
-								bm->name, ds->name, var->name, n,
-								r);
+								bm->name, ds->name, var->name, n, r);
 						}
 						qs_vec_destroy(work);
 
@@ -297,25 +282,17 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 						uint64_t rep_cmp = 0;
 						uint64_t rep_swp = 0;
 						uint64_t rep_mov = 0;
-						if (bm->metrics_mask &
-						    (QS_METRIC_COMPARISONS | QS_METRIC_SWAPS |
-						     QS_METRIC_MOVES)) {
+						if (bm->metrics_mask & (QS_METRIC_COMPARISONS | QS_METRIC_SWAPS | QS_METRIC_MOVES)) {
 							QsVec *cwork = qs_vec_clone(&rep_vecs[r]);
 							if (cwork) {
 								cfg.seed = 0xC0FFEE123456ULL + r;
 								QsRunStats cnt_st = { 0 };
-								(void)mod->run_counted(cwork->data,
-										       cwork->len,
-										       &cfg,
-										       &cnt_st);
+								(void)mod->run_counted(cwork->data, cwork->len, &cfg, &cnt_st);
 								rep_cmp = cnt_st.comparisons;
 								rep_swp = cnt_st.swaps;
 								rep_mov = cnt_st.moves;
-								if (cnt_st.max_depth_reached >
-								    max_depth_obs) {
-									max_depth_obs =
-										cnt_st.max_depth_reached;
-								}
+								if (cnt_st.max_depth_reached > max_depth_obs)
+									max_depth_obs = cnt_st.max_depth_reached;
 								qs_vec_destroy(cwork);
 							}
 						}
@@ -340,9 +317,7 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 
 						completed_steps++;
 						if (ui) {
-							int pin = plan->host.num_pin_cpus > 0 ?
-									  plan->host.pin_cpus[0] :
-									  0;
+							int pin = plan->host.num_pin_cpus > 0 ? plan->host.pin_cpus[0] : 0;
 							QsUiTelemetry tel = {
 								.benchmark_name = bm->name,
 								.dataset_name = ds->name,
@@ -384,8 +359,7 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 					double ipc = mean_cyc > 0.0 ? (mean_ins / mean_cyc) : 0.0;
 					double mean_br = sum_branches / (double)reps;
 					double mean_bm = sum_bmisses / (double)reps;
-					double bm_pct =
-						mean_br > 0.0 ? (100.0 * mean_bm / mean_br) : 0.0;
+					double bm_pct = mean_br > 0.0 ? (100.0 * mean_bm / mean_br) : 0.0;
 
 					if (csv_fp) {
 						fprintf(csv_fp,
@@ -394,23 +368,13 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 							"%.2f,%.2f,%.2f,%.2f,%.6f,%.3f,"
 							"%.1f,%.1f,%.3f,%.1f,%.1f,%.3f,%.1f,%.1f,"
 							"%016llx\n",
-							bm->name, ds->name, var->name,
-							qs_partition_name(cfg.partition),
-							qs_pivot_name(cfg.pivot), cfg.cutoff,
-							qs_small_sort_name(cfg.small_sort),
-							qs_exec_mode_name(cfg.exec_mode), threads,
-							n, reps, all_sorted ? 1 : 0,
-							any_depth_exceeded ? 1 : 0,
-							(unsigned long long)max_depth_obs,
-							(unsigned long long)(total_cmp / reps),
-							(unsigned long long)(total_swp / reps),
-							(unsigned long long)(total_mov / reps),
-							mean_ns, stddev_ns, min_ns, max_ns,
-							mean_ns / 1e6, mean_ns / 1e3, mean_cyc,
-							mean_ins, ipc, mean_br, mean_bm, bm_pct,
-							sum_l1d / (double)reps,
-							sum_llc / (double)reps,
-							(unsigned long long)mod->key_hash);
+							bm->name, ds->name, var->name, qs_partition_name(cfg.partition), qs_pivot_name(cfg.pivot), cfg.cutoff,
+							qs_small_sort_name(cfg.small_sort), qs_exec_mode_name(cfg.exec_mode), threads, n, reps,
+							all_sorted ? 1 : 0, any_depth_exceeded ? 1 : 0, (unsigned long long)max_depth_obs,
+							(unsigned long long)(total_cmp / reps), (unsigned long long)(total_swp / reps),
+							(unsigned long long)(total_mov / reps), mean_ns, stddev_ns, min_ns, max_ns, mean_ns / 1e6,
+							mean_ns / 1e3, mean_cyc, mean_ins, ipc, mean_br, mean_bm, bm_pct, sum_l1d / (double)reps,
+							sum_llc / (double)reps, (unsigned long long)mod->key_hash);
 						fflush(csv_fp);
 					}
 				}
@@ -432,7 +396,8 @@ static int run_simulation_file(const char *sim_path, const CliArgs *cli,
 	return 0;
 }
 
-int main(int argc, char **argv)
+int
+main(int argc, char **argv)
 {
 	CliArgs cli = { 0 };
 	const char **files = calloc((size_t)argc, sizeof(*files));
@@ -497,16 +462,13 @@ int main(int argc, char **argv)
 	}
 
 	QsUi *ui = nullptr;
-	if (!cli.headless && !cli.dry_run) {
+	if (!cli.headless && !cli.dry_run)
 		ui = qs_ui_create(0, !cli.no_tui, nullptr);
-	}
 
 	int status = EXIT_SUCCESS;
-	for (size_t i = 0; i < cli.n_files; i++) {
-		if (run_simulation_file(cli.files[i], &cli, &host_info, jit_cache, ui) != 0) {
+	for (size_t i = 0; i < cli.n_files; i++)
+		if (run_simulation_file(cli.files[i], &cli, &host_info, jit_cache, ui) != 0)
 			status = EXIT_FAILURE;
-		}
-	}
 
 	if (ui) {
 		qs_ui_finish(ui, "done");

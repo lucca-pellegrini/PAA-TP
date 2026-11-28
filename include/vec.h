@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 #pragma once
 
 #include <stdbool.h>
@@ -24,8 +26,7 @@ bool qs_vec_copy_data(int *dst, size_t dst_len, const QsVec *src);
 [[nodiscard]] uint64_t qs_vec_multiset_hash(const int *arr, size_t n);
 void qs_vec_rehash(QsVec *vec);
 [[nodiscard]] bool qs_vec_is_sorted(const int *arr, size_t n, QsOrder order);
-[[nodiscard]] bool qs_vec_verify(const int *sorted_arr, size_t n, QsOrder order,
-				 uint64_t expected_hash);
+[[nodiscard]] bool qs_vec_verify(const int *sorted_arr, size_t n, QsOrder order, uint64_t expected_hash);
 
 [[nodiscard]] QsVec *qs_vec_preset_random(size_t n, int min_val, int max_val, uint64_t seed);
 [[nodiscard]] QsVec *qs_vec_preset_sorted(size_t n, QsOrder order, int start, int step);

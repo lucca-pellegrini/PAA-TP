@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 /*
  * Reentrant Bison grammar for the *.qs simulation DSL.
  *

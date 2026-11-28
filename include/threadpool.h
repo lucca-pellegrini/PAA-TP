@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 #pragma once
 
 #include <stddef.h>
@@ -8,8 +10,7 @@ typedef void (*QsTaskFn)(void *arg);
 
 bool qs_pin_current_thread(int cpu_id);
 
-[[nodiscard]] QsThreadPool *qs_threadpool_create(size_t num_threads, const int *pin_cpus,
-						 size_t num_pin_cpus);
+[[nodiscard]] QsThreadPool *qs_threadpool_create(size_t num_threads, const int *pin_cpus, size_t num_pin_cpus);
 void qs_threadpool_destroy(QsThreadPool *pool);
 
 bool qs_threadpool_submit(QsThreadPool *pool, QsTaskFn fn, void *arg);
