@@ -1,11 +1,14 @@
-// SPDX-License-Identifier: ISC
+/* SPDX-License-Identifier: ISC */
 
-/*
- * Reentrant Flex scanner for the *.qs simulation DSL.
+/**
+ * @file parser.l
+ * @brief Analisador léxico reentrante em Flex para a linguagem de simulação `.qs`
  *
- * Identifiers are normalized (case folded, '-'/'_' unified) before being
- * classified, so keywords and names are case-insensitive.  Every token
- * carries a precise line/column range in yylloc.
+ * Converte a entrada textual em tokens de palavras-chave, literais numéricos com
+ * separadores, strings com escapes e operadores da álgebra vetorial. Identificadores
+ * são normalizados antes da classificação, tornando palavras-chave insensíveis a
+ * maiúsculas e unificando hífen e sublinhado, enquanto cada token registra linha e
+ * coluna exatas em `yylloc`.
  */
 
 %option reentrant bison-bridge bison-locations noyywrap nounput noinput
@@ -21,8 +24,8 @@
 
 void qs_ident_normalize(char *s);
 
-/* Line/column tracking.  `yyextra` points at the QsLexState installed by
- * src/parser.c; it is shared with the parser through parser.tab.h. */
+/* Rastreia linha e coluna usando `QsLexState` instalado em `yyextra` por
+ * `src/parser.c` e compartilhado com o analisador sintático */
 #define YY_USER_ACTION                                                         \
 	do {                                                                   \
 		QsLexState *_st = (QsLexState *)yyextra;                       \
@@ -60,10 +63,10 @@ ID		[A-Za-z_][A-Za-z0-9_-]*
 
 %%
 
-[ \t\r\n]+		{ /* whitespace (newlines tracked above) */ }
-#[^\n]*			{ /* shell-style comment */ }
-"//"[^\n]*		{ /* C++-style comment */ }
-"/*"([^*]|\*+[^*/])*\*+"/"	{ /* C-style comment, possibly multi-line */ }
+[ \t\r\n]+		{ }
+#[^\n]*			{ }
+"//"[^\n]*		{ }
+"/*"([^*]|\*+[^*/])*\*+"/"	{ }
 
 "++"			{ return T_CONCAT; }
 "**"			{ return T_INTERLEAVE; }

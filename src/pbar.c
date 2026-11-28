@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+/**
+ * @file pbar.c
+ * @brief Implementação da barra de progresso Unicode com resolução de um oitavo de bloco
+ *
+ * Renderiza em `stderr` o progresso contínuo usando caracteres de bloco parciais em
+ * UTF-8, percentual, contagem de passos, tempo decorrido e latência da última
+ * repetição. Aplica limitação de taxa de atualização em 33 milissegundos para evitar
+ * sobrecarga de escrita no terminal durante benchmarks rápidos.
+ */
+
 #include <stdio.h>
 #include <time.h>
 
@@ -14,7 +24,7 @@ monotonic_ns(void)
 }
 
 void
-qs_pbar_init(QsPbar *pb, size_t total, uint32_t width, bool enabled)
+qs_pbar_init(QsPbar *const restrict pb, const size_t total, const uint32_t width, const bool enabled)
 {
 	if (pb == nullptr)
 		return;
@@ -28,7 +38,7 @@ qs_pbar_init(QsPbar *pb, size_t total, uint32_t width, bool enabled)
 }
 
 void
-qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double last_ns)
+qs_pbar_update(QsPbar *const restrict pb, const size_t current, const char *const restrict status_label, const double last_ns)
 {
 	if (pb == nullptr)
 		return;
@@ -37,22 +47,21 @@ qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double last
 	if (!pb->enabled)
 		return;
 
+	// Limita a atualização da tela a cerca de 60 Hz para não onerar `stderr`
 	constexpr uint64_t throttle_ns = 16000000ULL;
-	uint64_t now = monotonic_ns();
+	const uint64_t now = monotonic_ns();
 	if (current < pb->total && pb->last_render_ns != 0 && (now - pb->last_render_ns) < throttle_ns)
 		return;
 	pb->last_render_ns = now;
 
-	double pct = pb->total > 0 ? (double)current / (double)pb->total : 1.0;
-	if (pct < 0.0)
-		pct = 0.0;
-	else if (pct > 1.0)
-		pct = 1.0;
+	const double raw_pct = pb->total > 0 ? (double)current / (double)pb->total : 1.0;
+	const double pct = raw_pct < 0.0 ? 0.0 : (raw_pct > 1.0 ? 1.0 : raw_pct);
 
-	uint32_t width = pb->width > 0 ? pb->width : 36U;
-	uint32_t num_eighth_blocks = (uint32_t)(pct * (double)(width * 8U));
-	uint32_t num_full_blocks = num_eighth_blocks / 8U;
+	const uint32_t width = pb->width > 0 ? pb->width : 36U;
+	const uint32_t num_eighth_blocks = (uint32_t)(pct * (double)(width * 8U));
+	const uint32_t num_full_blocks = num_eighth_blocks / 8U;
 
+	// Limpa a linha atual e desenha blocos cheios mais a fração de um oitavo
 	fputs("\r\033[K\342\224\244", stderr);
 	for (uint32_t i = 0; i < width; ++i) {
 		if (i < num_full_blocks) {
@@ -89,7 +98,7 @@ qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double last
 		}
 	}
 
-	double elapsed_s = (double)(now - pb->start_ns) / 1e9;
+	const double elapsed_s = (double)(now - pb->start_ns) / 1e9;
 	fprintf(stderr, "\342\224\234 %5.1f%% [%zu/%zu] %.2fs", pct * 100.0, current, pb->total, elapsed_s);
 
 	if (status_label != nullptr && status_label[0] != '\0') {
@@ -107,7 +116,7 @@ qs_pbar_update(QsPbar *pb, size_t current, const char *status_label, double last
 }
 
 void
-qs_pbar_finish(QsPbar *pb, const char *summary_label)
+qs_pbar_finish(QsPbar *const restrict pb, const char *const restrict summary_label)
 {
 	if (pb == nullptr || !pb->enabled)
 		return;

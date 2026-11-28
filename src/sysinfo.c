@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: ISC
 
+/**
+ * @file sysinfo.c
+ * @brief Leitura da topologia do hospedeiro em `/proc` e `/sys` e exportação CSV e LaTeX
+ *
+ * Consulta `/proc/cpuinfo`, `/proc/meminfo`, `/proc/sys/kernel/perf_event_paranoid`,
+ * `uname` e `/sys/devices/system/cpu/cpu0/cache` para preencher `QsHostInfo` com
+ * modelo de CPU, núcleos físicos e lógicos, RAM e níveis de cache. Exporta esses
+ * metadados em texto legível, CSV e tabela LaTeX formatada em português para uso
+ * direto no relatório.
+ */
+
 #include "sysinfo.h"
 #include "util.h"
 
@@ -8,7 +19,7 @@
 #include <unistd.h>
 
 static void
-trim_newline(char *s)
+trim_newline(char *const restrict s)
 {
 	size_t len = strlen(s);
 	while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' || isspace((unsigned char)s[len - 1])))
@@ -16,12 +27,12 @@ trim_newline(char *s)
 }
 
 static int
-read_first_line(const char *path, char *buf, size_t cap)
+read_first_line(const char *const restrict path, char *const restrict buf, const size_t cap)
 {
 	if (cap == 0)
 		return -1;
 	buf[0] = '\0';
-	FILE *fp = fopen(path, "r");
+	FILE *const restrict fp = fopen(path, "r");
 	if (fp == nullptr)
 		return -1;
 	if (fgets(buf, (int)cap, fp) == nullptr) {
@@ -33,8 +44,14 @@ read_first_line(const char *path, char *buf, size_t cap)
 	return 0;
 }
 
+/**
+ * Converte tamanhos do sysfs com sufixo K, M ou G para bytes
+ *
+ * @param s Texto numérico seguido opcionalmente por unidade binária
+ * @return Capacidade convertida em bytes
+ */
 static size_t
-parse_cache_size(const char *s)
+parse_cache_size(const char *const restrict s)
 {
 	char *end = nullptr;
 	unsigned long long val = strtoull(s, &end, 10);
@@ -49,10 +66,15 @@ parse_cache_size(const char *s)
 	return (size_t)val;
 }
 
+/**
+ * Extrai o modelo da CPU e a contagem de núcleos físicos em `/proc/cpuinfo`
+ *
+ * @param out Estrutura atualizada com `cpu_model` e `physical_cores`
+ */
 static void
-detect_cpuinfo(QsHostInfo *out)
+detect_cpuinfo(QsHostInfo *const restrict out)
 {
-	FILE *fp = fopen("/proc/cpuinfo", "r");
+	FILE *const restrict fp = fopen("/proc/cpuinfo", "r");
 	if (fp == nullptr)
 		return;
 	char line[256];
@@ -60,7 +82,7 @@ detect_cpuinfo(QsHostInfo *out)
 	bool cores_set = false;
 
 	while (fgets(line, sizeof(line), fp) != nullptr) {
-		char *colon = strchr(line, ':');
+		char *const colon = strchr(line, ':');
 		if (colon == nullptr)
 			continue;
 		*colon = '\0';
@@ -73,7 +95,7 @@ detect_cpuinfo(QsHostInfo *out)
 			snprintf(out->cpu_model, sizeof(out->cpu_model), "%s", val);
 			model_set = true;
 		} else if (!cores_set && strncmp(line, "cpu cores", 9) == 0) {
-			unsigned long c = strtoul(val, nullptr, 10);
+			const unsigned long c = strtoul(val, nullptr, 10);
 			if (c > 0) {
 				out->physical_cores = (uint32_t)c;
 				cores_set = true;
@@ -85,8 +107,13 @@ detect_cpuinfo(QsHostInfo *out)
 	fclose(fp);
 }
 
+/**
+ * Percorre os índices de cache de `cpu0` no sysfs para preencher a hierarquia de `out`
+ *
+ * @param out Estrutura atualizada com níveis, associatividade e tamanhos de cache
+ */
 static void
-detect_caches(QsHostInfo *out)
+detect_caches(QsHostInfo *const restrict out)
 {
 	for (uint32_t idx = 0; idx < 8; idx++) {
 		char path[128];
@@ -95,7 +122,7 @@ detect_caches(QsHostInfo *out)
 		snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu0/cache/index%u/level", idx);
 		if (read_first_line(path, buf, sizeof(buf)) != 0)
 			continue;
-		QsCacheLevel *cl = &out->caches[out->num_caches];
+		QsCacheLevel *const restrict cl = &out->caches[out->num_caches];
 		cl->level = (uint32_t)strtoul(buf, nullptr, 10);
 
 		snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu0/cache/index%u/type", idx);
@@ -131,9 +158,8 @@ detect_caches(QsHostInfo *out)
 }
 
 int
-qs_sysinfo_detect(QsHostInfo *out)
+qs_sysinfo_detect(QsHostInfo *const restrict out)
 {
-	int ret = 0;
 	ERRNOCHECK(out == nullptr, EINVAL, err);
 
 	memset(out, 0, sizeof(*out));
@@ -142,12 +168,12 @@ qs_sysinfo_detect(QsHostInfo *out)
 	snprintf(out->compiler_version, sizeof(out->compiler_version), "%s", __VERSION__);
 	out->perf_event_paranoid = 2;
 
-	long nprocs = sysconf(_SC_NPROCESSORS_ONLN);
+	const long nprocs = sysconf(_SC_NPROCESSORS_ONLN);
 	out->logical_cpus = nprocs > 0 ? (uint32_t)nprocs : 1U;
 	out->physical_cores = out->logical_cpus;
 
-	long pages = sysconf(_SC_PHYS_PAGES);
-	long page_sz = sysconf(_SC_PAGE_SIZE);
+	const long pages = sysconf(_SC_PHYS_PAGES);
+	const long page_sz = sysconf(_SC_PAGE_SIZE);
 	if (pages > 0 && page_sz > 0)
 		out->total_ram_bytes = (size_t)pages * (size_t)page_sz;
 
@@ -162,6 +188,7 @@ qs_sysinfo_detect(QsHostInfo *out)
 	detect_cpuinfo(out);
 	detect_caches(out);
 
+	// Aplica valores conservadores quando o sysfs não expõe a hierarquia de caches
 	if (out->l1d_bytes == 0)
 		out->l1d_bytes = 32ULL * 1024ULL;
 	if (out->l1i_bytes == 0)
@@ -175,12 +202,11 @@ qs_sysinfo_detect(QsHostInfo *out)
 
 	return 0;
 err:
-	ret = -1;
-	return ret;
+	return -1;
 }
 
 void
-qs_sysinfo_print(const QsHostInfo *info, FILE *stream)
+qs_sysinfo_print(const QsHostInfo *const restrict info, FILE *const restrict stream)
 {
 	if (info == nullptr || stream == nullptr)
 		return;
@@ -193,9 +219,9 @@ qs_sysinfo_print(const QsHostInfo *info, FILE *stream)
 }
 
 int
-qs_sysinfo_write_csv(const QsHostInfo *info, const char *path)
+qs_sysinfo_write_csv(const QsHostInfo *const restrict info, const char *const restrict path)
 {
-	FILE *fp = nullptr;
+	FILE *restrict fp = nullptr;
 	ERRNOCHECK(info == nullptr || path == nullptr, EINVAL, err);
 
 	fp = fopen(path, "w");
@@ -216,7 +242,7 @@ err:
 }
 
 static uint32_t
-find_cache_ways(const QsHostInfo *info, uint32_t level, const char *type)
+find_cache_ways(const QsHostInfo *const restrict info, const uint32_t level, const char *const restrict type)
 {
 	for (size_t i = 0; i < info->num_caches; i++)
 		if (info->caches[i].level == level && (type == nullptr || strcmp(info->caches[i].type, type) == 0))
@@ -225,18 +251,18 @@ find_cache_ways(const QsHostInfo *info, uint32_t level, const char *type)
 }
 
 int
-qs_sysinfo_write_latex(const QsHostInfo *info, const char *path)
+qs_sysinfo_write_latex(const QsHostInfo *const restrict info, const char *const restrict path)
 {
-	FILE *fp = nullptr;
+	FILE *restrict fp = nullptr;
 	ERRNOCHECK(info == nullptr || path == nullptr, EINVAL, err);
 
 	fp = fopen(path, "w");
 	ERRNOCHECK(fp == nullptr, errno, err);
 
-	uint32_t l1d_ways = find_cache_ways(info, 1, "Data");
-	uint32_t l1i_ways = find_cache_ways(info, 1, "Instruction");
-	uint32_t l2_ways = find_cache_ways(info, 2, nullptr);
-	uint32_t l3_ways = find_cache_ways(info, 3, nullptr);
+	const uint32_t l1d_ways = find_cache_ways(info, 1, "Data");
+	const uint32_t l1i_ways = find_cache_ways(info, 1, "Instruction");
+	const uint32_t l2_ways = find_cache_ways(info, 2, nullptr);
+	const uint32_t l3_ways = find_cache_ways(info, 3, nullptr);
 
 	fprintf(fp, "\\begin{tabular}{ll}\n");
 	fprintf(fp, "\\toprule\n");
@@ -247,9 +273,10 @@ qs_sysinfo_write_latex(const QsHostInfo *info, const char *path)
 	fprintf(fp, "Cache L1d / L1i & %zu KiB (%u-way) / %zu KiB (%u-way), linha %u B \\\\\n", info->l1d_bytes / 1024, l1d_ways, info->l1i_bytes / 1024,
 		l1i_ways, info->cache_line_bytes);
 	fprintf(fp, "Cache L2 (por n\\'ucleo) & %zu KiB (%u-way) \\\\\n", info->l2_bytes / 1024, l2_ways);
+	// Formata a capacidade de RAM com vírgula decimal para o relatório em português
 	char ram_buf[32];
 	snprintf(ram_buf, sizeof(ram_buf), "%.2f", (double)info->total_ram_bytes / (1024.0 * 1024.0 * 1024.0));
-	char *dot = strchr(ram_buf, '.');
+	char *const dot = strchr(ram_buf, '.');
 	if (dot != nullptr)
 		*dot = ',';
 

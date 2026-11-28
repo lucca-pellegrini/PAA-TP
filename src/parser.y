@@ -1,18 +1,14 @@
-// SPDX-License-Identifier: ISC
+/* SPDX-License-Identifier: ISC */
 
-/*
- * Reentrant Bison grammar for the *.qs simulation DSL.
+/**
+ * @file parser.y
+ * @brief Gramática Bison reentrante para blocos declarativos e álgebra vetorial da DSL `.qs`
  *
- *   program   : (host_block | let_stmt | dataset_block | variant_block
- *                | benchmark_block)*
- *   host      : host { pin_cpus=[...]; cold_cache=true; repetitions=...; ... }
- *   let       : let name = <vexpr>;
- *   dataset   : dataset name { sizes=[...]; expr=<vexpr>; }
- *   variant   : variant name { partition=...; pivot=...; ... }
- *   benchmark : benchmark name { datasets=[...]; variants=[...]; ... }
- *
- * Vector expressions compose generators with postfix slices, unary '~',
- * '^' (blend), '**' (interleave), '++' (concat) and '|> partial_sort(...)'.
+ * Reconhece blocos `host`, `let`, `dataset`, `variant` e `benchmark`, validando
+ * atributos, listas de métricas, flags de compilação e pragmas durante a construção
+ * de `QsSimPlan`. Também constrói a árvore `QsVecExpr` para geradores parametrizados
+ * e operadores de fatia, inversão, mistura, intercalação, concatenação e ordenação
+ * parcial encadeada.
  */
 
 %define api.pure full
@@ -31,54 +27,59 @@
 #include "parser.h"
 #include "parser_internal.h"
 
+/// Intervalo de linha e coluna associado a cada token e regra do Bison
 typedef struct QS_YYLTYPE {
-	int first_line;
-	int first_column;
-	int last_line;
-	int last_column;
+	int first_line; ///< Linha inicial baseada em um
+	int first_column; ///< Coluna inicial baseada em um
+	int last_line; ///< Linha final inclusiva
+	int last_column; ///< Coluna final inclusiva
 } QS_YYLTYPE;
 
+/// Discriminante do valor semântico transportado em `QsValue`
 enum QsvKind {
-	QSV_NONE = 0,
-	QSV_INT,
-	QSV_FLOAT,
-	QSV_BOOL,
-	QSV_STRING,
-	QSV_IDENT,
-	QSV_INT_LIST,
-	QSV_IDENT_LIST,
-	QSV_STRING_LIST,
-	QSV_VEXPR,
+	QSV_NONE = 0, ///< Valor ausente ou não inicializado
+	QSV_INT, ///< Literal inteiro de 64 bits
+	QSV_FLOAT, ///< Literal de ponto flutuante em precisão dupla
+	QSV_BOOL, ///< Literal booleano `true` ou `false`
+	QSV_STRING, ///< Literal textual entre aspas
+	QSV_IDENT, ///< Identificador normalizado
+	QSV_INT_LIST, ///< Lista de inteiros entre colchetes
+	QSV_IDENT_LIST, ///< Lista de identificadores entre colchetes
+	QSV_STRING_LIST, ///< Lista de strings entre colchetes
+	QSV_VEXPR, ///< Subárvore de expressão vetorial `QsVecExpr`
 };
 
+/// Parâmetro nomeado passado a um gerador vetorial na gramática `.qs`
 typedef struct QsNamedArg {
-	char name[40];
-	int kind;
-	int64_t i64;
-	double f64;
-	bool b;
-	char str[96];
+	char name[40]; ///< Nome normalizado do parâmetro
+	int kind; ///< Discriminante `QsvKind` do argumento
+	int64_t i64; ///< Valor inteiro quando `kind` vale `QSV_INT`
+	double f64; ///< Valor real quando `kind` vale `QSV_FLOAT`
+	bool b; ///< Valor lógico quando `kind` vale `QSV_BOOL`
+	char str[96]; ///< Texto quando `kind` vale `QSV_STRING` ou `QSV_IDENT`
 } QsNamedArg;
 
+/// Valor semântico polimórfico usado pelos não terminais da gramática
 typedef struct QsValue {
-	int kind;
-	int64_t i64;
-	double f64;
-	bool b;
-	char str[256];
-	int64_t ints[32];
-	size_t n_ints;
-	char list[16][64];
-	size_t n_list;
-	QsNamedArg args[8];
-	size_t n_args;
-	QsVecExpr *vexpr;
+	int kind; ///< Discriminante `QsvKind` do campo ativo
+	int64_t i64; ///< Valor inteiro escalar
+	double f64; ///< Valor real escalar
+	bool b; ///< Valor booleano escalar
+	char str[256]; ///< Valor textual ou identificador escalar
+	int64_t ints[32]; ///< Elementos de uma lista inteira
+	size_t n_ints; ///< Quantidade de entradas válidas em `ints`
+	char list[16][64]; ///< Elementos de uma lista de strings ou identificadores
+	size_t n_list; ///< Quantidade de entradas válidas em `list`
+	QsNamedArg args[8]; ///< Lista de argumentos nomeados de chamada de gerador
+	size_t n_args; ///< Quantidade de entradas válidas em `args`
+	QsVecExpr *vexpr; ///< Nó AST alocado para expressões vetoriais
 } QsValue;
 
+/// Estado extra do scanner Flex com ponteiro para `ctx` e cursor de linha e coluna
 typedef struct QsLexState {
-	QsParseContext *ctx;
-	int line;
-	int col;
+	QsParseContext *ctx; ///< Contexto de análise usado para emitir erros léxicos
+	int line; ///< Linha corrente do cursor léxico
+	int col; ///< Coluna corrente do cursor léxico
 } QsLexState;
 }
 
@@ -107,7 +108,7 @@ int yylex(YYSTYPE *yylval_param, YYLTYPE *yylloc_param, void *scanner);
 void yyerror(YYLTYPE *loc, void *scanner, QsParseContext *ctx, const char *msg);
 
 static void
-copy_str(char *dst, size_t cap, const char *src)
+copy_str(char *const restrict dst, const size_t cap, const char *const restrict src)
 {
 	if (cap == 0)
 		return;
@@ -115,7 +116,7 @@ copy_str(char *dst, size_t cap, const char *src)
 }
 
 static QsValue
-mk_int(int64_t v)
+mk_int(const int64_t v)
 {
 	QsValue r = { 0 };
 
@@ -125,21 +126,21 @@ mk_int(int64_t v)
 }
 
 static void
-list_push_int(QsValue *v, int64_t x)
+list_push_int(QsValue *const restrict v, const int64_t x)
 {
 	if (v->n_ints < sizeof(v->ints) / sizeof(v->ints[0]))
 		v->ints[v->n_ints++] = x;
 }
 
 static void
-list_push_str(QsValue *v, const char *s)
+list_push_str(QsValue *const restrict v, const char *const restrict s)
 {
 	if (v->n_list < sizeof(v->list) / sizeof(v->list[0]))
 		copy_str(v->list[v->n_list++], sizeof(v->list[0]), s);
 }
 
 static int64_t
-arg_i64(const QsNamedArg *a, int64_t dflt)
+arg_i64(const QsNamedArg *const restrict a, const int64_t dflt)
 {
 	if (a->kind == QSV_INT)
 		return a->i64;
@@ -151,7 +152,7 @@ arg_i64(const QsNamedArg *a, int64_t dflt)
 }
 
 static double
-arg_f64(const QsNamedArg *a, double dflt)
+arg_f64(const QsNamedArg *const restrict a, const double dflt)
 {
 	if (a->kind == QSV_FLOAT)
 		return a->f64;
@@ -161,7 +162,7 @@ arg_f64(const QsNamedArg *a, double dflt)
 }
 
 static bool
-arg_bool(const QsNamedArg *a, bool dflt)
+arg_bool(const QsNamedArg *const restrict a, const bool dflt)
 {
 	if (a->kind == QSV_BOOL)
 		return a->b;
@@ -171,7 +172,7 @@ arg_bool(const QsNamedArg *a, bool dflt)
 }
 
 static QsOrder
-parse_order(const char *s, QsOrder dflt)
+parse_order(const char *const restrict s, const QsOrder dflt)
 {
 	if (strcmp(s, "asc") == 0 || strcmp(s, "ascending") == 0)
 		return QS_ORDER_ASC;
@@ -181,7 +182,7 @@ parse_order(const char *s, QsOrder dflt)
 }
 
 static void
-gen_defaults(QsVecExpr *e)
+gen_defaults(QsVecExpr *const restrict e)
 {
 	e->min_val = 0;
 	e->max_val = 1000000;
@@ -195,11 +196,19 @@ gen_defaults(QsVecExpr *e)
 	e->has_seed = false;
 }
 
+/**
+ * Aplica argumentos nomeados de um gerador vetorial sobre o nó `e`
+ *
+ * @param ctx Contexto de análise para emissão de avisos em opções desconhecidas
+ * @param e Nó de gerador previamente inicializado
+ * @param args Lista de argumentos nomeados coletados pela gramática
+ * @param loc Posição da chamada no arquivo fonte
+ */
 static void
-gen_apply_args(QsParseContext *ctx, QsVecExpr *e, const QsValue *args, QS_YYLTYPE loc)
+gen_apply_args(QsParseContext *const restrict ctx, QsVecExpr *const restrict e, const QsValue *const restrict args, const QS_YYLTYPE loc)
 {
 	for (size_t i = 0; i < args->n_args; i++) {
-		const QsNamedArg *a = &args->args[i];
+		const QsNamedArg *const a = &args->args[i];
 
 		if (e->kind == QS_VEXPR_RANDOM) {
 			if (strcmp(a->name, "min") == 0)
@@ -250,8 +259,8 @@ gen_apply_args(QsParseContext *ctx, QsVecExpr *e, const QsValue *args, QS_YYLTYP
 }
 
 static void
-partial_apply_args(QsParseContext *ctx, QsVecExpr *e, const QsValue *args,
-		   QS_YYLTYPE loc)
+partial_apply_args(QsParseContext *const restrict ctx, QsVecExpr *const restrict e, const QsValue *const restrict args,
+		   const QS_YYLTYPE loc)
 {
 	e->factor = 0.5;
 	e->order = QS_ORDER_ASC;
@@ -259,7 +268,7 @@ partial_apply_args(QsParseContext *ctx, QsVecExpr *e, const QsValue *args,
 	e->has_seed = false;
 
 	for (size_t i = 0; i < args->n_args; i++) {
-		const QsNamedArg *a = &args->args[i];
+		const QsNamedArg *const a = &args->args[i];
 
 		if (strcmp(a->name, "factor") == 0)
 			e->factor = arg_f64(a, e->factor);
@@ -275,9 +284,9 @@ partial_apply_args(QsParseContext *ctx, QsVecExpr *e, const QsValue *args,
 }
 
 static void
-let_add(QsParseContext *ctx, const QsValue *name, QsVecExpr *expr, QS_YYLTYPE loc)
+let_add(QsParseContext *const restrict ctx, const QsValue *const restrict name, QsVecExpr *const restrict expr, const QS_YYLTYPE loc)
 {
-	QsSimPlan *plan = ctx->plan;
+	QsSimPlan *const restrict plan = ctx->plan;
 
 	if (!expr)
 		return;
@@ -293,23 +302,23 @@ let_add(QsParseContext *ctx, const QsValue *name, QsVecExpr *expr, QS_YYLTYPE lo
 			break;
 		}
 	}
-	QsLetBinding *b = &plan->bindings[plan->num_bindings++];
+	QsLetBinding *const b = &plan->bindings[plan->num_bindings++];
 
 	copy_str(b->name, sizeof(b->name), name->str);
 	b->expr = expr;
 }
 
 static bool
-dataset_begin(QsParseContext *ctx, const QsValue *name, QS_YYLTYPE loc)
+dataset_begin(QsParseContext *const restrict ctx, const QsValue *const restrict name, const QS_YYLTYPE loc)
 {
-	QsSimPlan *plan = ctx->plan;
+	QsSimPlan *const restrict plan = ctx->plan;
 
 	if (plan->num_datasets >= sizeof(plan->datasets) / sizeof(plan->datasets[0])) {
 		qs_parse_error(ctx, loc, "too many datasets (max %zu)",
 			       sizeof(plan->datasets) / sizeof(plan->datasets[0]));
 		return false;
 	}
-	QsDatasetSpec *d = &plan->datasets[plan->num_datasets++];
+	QsDatasetSpec *const d = &plan->datasets[plan->num_datasets++];
 
 	memset(d, 0, sizeof(*d));
 	copy_str(d->name, sizeof(d->name), name->str);
@@ -317,9 +326,9 @@ dataset_begin(QsParseContext *ctx, const QsValue *name, QS_YYLTYPE loc)
 }
 
 static void
-dataset_sizes(QsParseContext *ctx, const QsValue *vals, QS_YYLTYPE loc)
+dataset_sizes(QsParseContext *const restrict ctx, const QsValue *const restrict vals, const QS_YYLTYPE loc)
 {
-	QsDatasetSpec *d = &ctx->plan->datasets[ctx->plan->num_datasets - 1];
+	QsDatasetSpec *const d = &ctx->plan->datasets[ctx->plan->num_datasets - 1];
 
 	d->num_sizes = 0;
 	for (size_t i = 0; i < vals->n_ints; i++) {
@@ -333,25 +342,25 @@ dataset_sizes(QsParseContext *ctx, const QsValue *vals, QS_YYLTYPE loc)
 }
 
 static void
-dataset_expr(QsParseContext *ctx, QsVecExpr *expr)
+dataset_expr(QsParseContext *const restrict ctx, QsVecExpr *const restrict expr)
 {
-	QsDatasetSpec *d = &ctx->plan->datasets[ctx->plan->num_datasets - 1];
+	QsDatasetSpec *const d = &ctx->plan->datasets[ctx->plan->num_datasets - 1];
 
 	qs_vexpr_free(d->expr);
 	d->expr = expr;
 }
 
 static bool
-variant_begin(QsParseContext *ctx, const QsValue *name, QS_YYLTYPE loc)
+variant_begin(QsParseContext *const restrict ctx, const QsValue *const restrict name, const QS_YYLTYPE loc)
 {
-	QsSimPlan *plan = ctx->plan;
+	QsSimPlan *const restrict plan = ctx->plan;
 
 	if (plan->num_variants >= sizeof(plan->variants) / sizeof(plan->variants[0])) {
 		qs_parse_error(ctx, loc, "too many variants (max %zu)",
 			       sizeof(plan->variants) / sizeof(plan->variants[0]));
 		return false;
 	}
-	QsVariantSpec *v = &plan->variants[plan->num_variants++];
+	QsVariantSpec *const v = &plan->variants[plan->num_variants++];
 
 	memset(v, 0, sizeof(*v));
 	copy_str(v->name, sizeof(v->name), name->str);
@@ -364,7 +373,7 @@ variant_begin(QsParseContext *ctx, const QsValue *name, QS_YYLTYPE loc)
 }
 
 static QsPartition
-parse_partition(const char *s, bool *ok)
+parse_partition(const char *const restrict s, bool *const restrict ok)
 {
 	if (strcmp(s, "hoare") == 0)
 		return QS_PART_HOARE;
@@ -379,7 +388,7 @@ parse_partition(const char *s, bool *ok)
 }
 
 static QsPivot
-parse_pivot(const char *s, bool *ok)
+parse_pivot(const char *const restrict s, bool *const restrict ok)
 {
 	if (strcmp(s, "first") == 0)
 		return QS_PIVOT_FIRST;
@@ -398,7 +407,7 @@ parse_pivot(const char *s, bool *ok)
 }
 
 static QsSmallSort
-parse_small_sort(const char *s, bool *ok)
+parse_small_sort(const char *const restrict s, bool *const restrict ok)
 {
 	if (strcmp(s, "none") == 0)
 		return QS_SMALL_NONE;
@@ -415,7 +424,7 @@ parse_small_sort(const char *s, bool *ok)
 }
 
 static QsExecMode
-parse_exec(const char *s, bool *ok)
+parse_exec(const char *const restrict s, bool *const restrict ok)
 {
 	if (strcmp(s, "recursive") == 0)
 		return QS_EXEC_RECURSIVE;
@@ -429,13 +438,20 @@ parse_exec(const char *s, bool *ok)
 	return QS_EXEC_RECURSIVE;
 }
 
+/**
+ * Interpreta a lista de pragmas de compilação de uma variante e popula `v->jit`
+ *
+ * @param ctx Contexto de análise para avisos de fator ou pragma inválido
+ * @param vals Lista de strings de pragmas
+ * @param loc Posição da lista no arquivo fonte
+ */
 static void
-variant_pragmas(QsParseContext *ctx, const QsValue *vals, QS_YYLTYPE loc)
+variant_pragmas(QsParseContext *const restrict ctx, const QsValue *const restrict vals, const QS_YYLTYPE loc)
 {
-	QsVariantSpec *v = &ctx->plan->variants[ctx->plan->num_variants - 1];
+	QsVariantSpec *const v = &ctx->plan->variants[ctx->plan->num_variants - 1];
 
 	for (size_t i = 0; i < vals->n_list; i++) {
-		const char *s = vals->list[i];
+		const char *const s = vals->list[i];
 		unsigned int n = 0;
 		char trailing = 0;
 
@@ -460,11 +476,11 @@ variant_pragmas(QsParseContext *ctx, const QsValue *vals, QS_YYLTYPE loc)
 }
 
 static void
-variant_item(QsParseContext *ctx, const QsValue *key, const QsValue *val,
-	     QS_YYLTYPE loc)
+variant_item(QsParseContext *const restrict ctx, const QsValue *const restrict key, const QsValue *const restrict val,
+	     const QS_YYLTYPE loc)
 {
-	QsVariantSpec *v = &ctx->plan->variants[ctx->plan->num_variants - 1];
-	const char *k = key->str;
+	QsVariantSpec *const v = &ctx->plan->variants[ctx->plan->num_variants - 1];
+	const char *const k = key->str;
 	bool ok = true;
 
 	if (strcmp(k, "partition") == 0) {
@@ -482,10 +498,8 @@ variant_item(QsParseContext *ctx, const QsValue *key, const QsValue *val,
 	} else if (strcmp(k, "execution") == 0) {
 		v->cfg.exec_mode = parse_exec(val->str, &ok);
 	} else if (strcmp(k, "threads") == 0) {
-		/* QsConfig has no dedicated thread-count field in the current
-		 * header; keep it in parallel_threshold so it is not lost.
-		 * shortcut: store thread count in parallel_threshold, upgrade
-		 * when QsConfig grows an explicit threads member. */
+		/* Reaproveita `parallel_threshold` para armazenar a contagem de threads
+		 * porque `QsConfig` não define campo separado */
 		v->cfg.parallel_threshold = (size_t)arg_i64(
 			&(QsNamedArg){ .kind = val->kind, .i64 = val->i64 }, 1);
 	} else if (strcmp(k, "max_depth") == 0) {
@@ -514,9 +528,9 @@ variant_item(QsParseContext *ctx, const QsValue *key, const QsValue *val,
 }
 
 static bool
-benchmark_begin(QsParseContext *ctx, const QsValue *name, QS_YYLTYPE loc)
+benchmark_begin(QsParseContext *const restrict ctx, const QsValue *const restrict name, const QS_YYLTYPE loc)
 {
-	QsSimPlan *plan = ctx->plan;
+	QsSimPlan *const restrict plan = ctx->plan;
 
 	if (plan->num_benchmarks >=
 	    sizeof(plan->benchmarks) / sizeof(plan->benchmarks[0])) {
@@ -524,7 +538,7 @@ benchmark_begin(QsParseContext *ctx, const QsValue *name, QS_YYLTYPE loc)
 			       sizeof(plan->benchmarks) / sizeof(plan->benchmarks[0]));
 		return false;
 	}
-	QsBenchmarkSpec *b = &plan->benchmarks[plan->num_benchmarks++];
+	QsBenchmarkSpec *const b = &plan->benchmarks[plan->num_benchmarks++];
 
 	memset(b, 0, sizeof(*b));
 	copy_str(b->name, sizeof(b->name), name->str);
@@ -533,10 +547,10 @@ benchmark_begin(QsParseContext *ctx, const QsValue *name, QS_YYLTYPE loc)
 }
 
 static void
-benchmark_names(QsParseContext *ctx, const QsValue *vals, bool datasets,
-		QS_YYLTYPE loc)
+benchmark_names(QsParseContext *const restrict ctx, const QsValue *const restrict vals, const bool datasets,
+		const QS_YYLTYPE loc)
 {
-	QsBenchmarkSpec *b = &ctx->plan->benchmarks[ctx->plan->num_benchmarks - 1];
+	QsBenchmarkSpec *const b = &ctx->plan->benchmarks[ctx->plan->num_benchmarks - 1];
 
 	(void)loc;
 	if (datasets)
@@ -560,7 +574,7 @@ benchmark_names(QsParseContext *ctx, const QsValue *vals, bool datasets,
 }
 
 static uint32_t
-metric_flag(const char *s, bool *ok)
+metric_flag(const char *const restrict s, bool *const restrict ok)
 {
 	if (strcmp(s, "all") == 0)
 		return QS_METRIC_ALL;
@@ -589,14 +603,14 @@ metric_flag(const char *s, bool *ok)
 }
 
 static void
-benchmark_metrics(QsParseContext *ctx, const QsValue *vals, QS_YYLTYPE loc)
+benchmark_metrics(QsParseContext *const restrict ctx, const QsValue *const restrict vals, const QS_YYLTYPE loc)
 {
-	QsBenchmarkSpec *b = &ctx->plan->benchmarks[ctx->plan->num_benchmarks - 1];
+	QsBenchmarkSpec *const b = &ctx->plan->benchmarks[ctx->plan->num_benchmarks - 1];
 	uint32_t mask = 0;
 
 	for (size_t i = 0; i < vals->n_list; i++) {
 		bool ok = true;
-		uint32_t f = metric_flag(vals->list[i], &ok);
+		const uint32_t f = metric_flag(vals->list[i], &ok);
 
 		if (!ok)
 			qs_parse_warning(ctx, loc, "unknown metric '%s'", vals->list[i]);
@@ -607,11 +621,11 @@ benchmark_metrics(QsParseContext *ctx, const QsValue *vals, QS_YYLTYPE loc)
 }
 
 static void
-benchmark_item(QsParseContext *ctx, const QsValue *key, const QsValue *val,
-	       QS_YYLTYPE loc)
+benchmark_item(QsParseContext *const restrict ctx, const QsValue *const restrict key, const QsValue *const restrict val,
+	       const QS_YYLTYPE loc)
 {
-	QsBenchmarkSpec *b = &ctx->plan->benchmarks[ctx->plan->num_benchmarks - 1];
-	const char *k = key->str;
+	QsBenchmarkSpec *const b = &ctx->plan->benchmarks[ctx->plan->num_benchmarks - 1];
+	const char *const k = key->str;
 
 	if (strcmp(k, "datasets") == 0) {
 		benchmark_names(ctx, val, true, loc);
@@ -626,10 +640,7 @@ benchmark_item(QsParseContext *ctx, const QsValue *key, const QsValue *val,
 	} else if (strcmp(k, "output_asm_dir") == 0) {
 		copy_str(b->output_asm_dir, sizeof(b->output_asm_dir), val->str);
 	} else if (strcmp(k, "emit_asm") == 0) {
-		/* QsBenchmarkSpec has no emit_asm flag; a non-empty assembly
-		 * directory is the closest semantic carrier. */
-		/* shortcut: emit_asm -> output_asm_dir sentinel, upgrade when the
-		 * header gains an explicit flag. */
+		// Usa `output_asm_dir` não vazio como sentinela enquanto `QsBenchmarkSpec` não possui flag própria
 		copy_str(b->output_asm_dir, sizeof(b->output_asm_dir),
 			 val->b ? "build/jit" : "");
 	} else if (strcmp(k, "repetitions") == 0) {
@@ -663,7 +674,7 @@ top_stmt:
 	| benchmark_block
 	;
 
-/* ── host { ... } ─────────────────────────────────────────────────── */
+// Bloco de configuração do hospedeiro
 
 host_block:
 	T_HOST T_LBRACE host_items T_RBRACE
@@ -705,7 +716,7 @@ host_item:
 	}
 	;
 
-/* ── let name = <vexpr>; ─────────────────────────────────────────── */
+// Vinculação `let` de expressão vetorial
 
 let_stmt:
 	T_LET name T_ASSIGN vexpr
@@ -714,7 +725,7 @@ let_stmt:
 	}
 	;
 
-/* ── dataset name { ... } ────────────────────────────────────────── */
+// Bloco de conjunto de dados
 
 dataset_block:
 	T_DATASET name
@@ -749,7 +760,7 @@ dataset_item:
 	}
 	;
 
-/* ── variant name { ... } ────────────────────────────────────────── */
+// Bloco de variante algorítmica
 
 variant_block:
 	T_VARIANT name
@@ -772,7 +783,7 @@ variant_item:
 	}
 	;
 
-/* ── benchmark name { ... } ──────────────────────────────────────── */
+// Bloco de benchmark
 
 benchmark_block:
 	T_BENCHMARK name
@@ -795,7 +806,7 @@ benchmark_item:
 	}
 	;
 
-/* ── Values ──────────────────────────────────────────────────────── */
+// Valores escalares e listas
 
 value:
 	scalar
@@ -918,7 +929,7 @@ string_items:
 	}
 	;
 
-/* ── Vector expressions ─────────────────────────────────────────── */
+// Expressões algébricas de vetores
 
 vexpr:
 	pipe_expr

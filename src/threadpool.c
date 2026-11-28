@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: ISC
 
+/**
+ * @file threadpool.c
+ * @brief Pool de tarefas em C23 com fila circular, afinidade por núcleo e auxílio na espera
+ *
+ * Implementa `QsThreadPool` sobre `<threads.h>` e `<stdatomic.h>` mantendo uma fila
+ * circular de capacidade fixa sincronizada por mutex e duas variáveis de condição.
+ * Cada thread operária pode ser fixada a um núcleo lógico com `sched_setaffinity`, e
+ * tanto `qs_threadpool_submit` sob fila cheia quanto `qs_threadpool_wait_all` drenam
+ * tarefas localmente na thread chamadora para evitar deadlock em chamadas aninhadas.
+ */
+
 #include "threadpool.h"
 #include "util.h"
 
@@ -9,38 +20,42 @@
 #include <string.h>
 #include <threads.h>
 
+/// Capacidade fixa da fila circular de tarefas do pool
 constexpr size_t QS_TASK_QUEUE_CAP = 8192;
 
+/// Entrada individual da fila de tarefas contendo função e contexto
 typedef struct {
-	QsTaskFn fn;
-	void *arg;
+	QsTaskFn fn; ///< Função de trabalho executada pela thread operária
+	void *arg; ///< Ponteiro opaco entregue a `fn`
 } QsTask;
 
+/// Descritor de uma thread operária e seu núcleo de afinidade
 typedef struct {
-	QsThreadPool *pool;
-	thrd_t thread;
-	int cpu_id;
-	bool started;
+	QsThreadPool *pool; ///< Ponteiro de retorno para o pool proprietário
+	thrd_t thread; ///< Identificador da thread C23
+	int cpu_id; ///< Núcleo lógico alvo da afinidade, negativo se livre
+	bool started; ///< Indica se `thrd_create` iniciou a thread com sucesso
 } QsWorker;
 
+/// Estado interno do pool com fila circular, mutex e variáveis de condição C23
 struct QsThreadPool {
-	QsWorker *workers;
-	size_t num_threads;
-	QsTask *queue;
-	size_t cap;
-	size_t head;
-	size_t tail;
-	size_t count;
-	atomic_size_t pending;
-	atomic_size_t in_flight;
-	mtx_t mtx;
-	cnd_t work_cv;
-	cnd_t done_cv;
-	bool stop;
+	QsWorker *workers; ///< Vetor de descritores das threads operárias
+	size_t num_threads; ///< Quantidade de operárias criadas em `workers`
+	QsTask *queue; ///< Buffer circular de tarefas aguardando execução
+	size_t cap; ///< Capacidade máxima de `queue`
+	size_t head; ///< Índice de retirada na fila circular
+	size_t tail; ///< Índice de inserção na fila circular
+	size_t count; ///< Quantidade atual de tarefas enfileiradas
+	atomic_size_t pending; ///< Espelho atômico de tarefas pendentes na fila
+	atomic_size_t in_flight; ///< Soma de tarefas na fila e em execução ativa
+	mtx_t mtx; ///< Mutex que protege fila, índices e sinalização de parada
+	cnd_t work_cv; ///< Variável de condição que acorda operárias quando há trabalho
+	cnd_t done_cv; ///< Variável de condição sinalizada quando `in_flight` chega a zero
+	bool stop; ///< Solicita o encerramento das operárias após drenar a fila
 };
 
 bool
-qs_pin_current_thread(int cpu_id)
+qs_pin_current_thread(const int cpu_id)
 {
 	if (cpu_id < 0 || cpu_id >= CPU_SETSIZE)
 		return false;
@@ -50,8 +65,15 @@ qs_pin_current_thread(int cpu_id)
 	return sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) == 0;
 }
 
+/**
+ * Retira a próxima tarefa da fila circular com `pool->mtx` já adquirido
+ *
+ * @param pool Pool de threads bloqueado pelo chamador
+ * @param out Estrutura que recebe a tarefa retirada
+ * @return Verdadeiro quando uma tarefa é removida, falso se a fila está vazia
+ */
 static bool
-pop_task_locked(QsThreadPool *pool, QsTask *out)
+pop_task_locked(QsThreadPool *const restrict pool, QsTask *const restrict out)
 {
 	if (pool->count == 0)
 		return false;
@@ -62,8 +84,13 @@ pop_task_locked(QsThreadPool *pool, QsTask *out)
 	return true;
 }
 
+/**
+ * Decrementa `in_flight` e acorda threads em `done_cv` quando a última tarefa termina
+ *
+ * @param pool Pool associado à tarefa concluída
+ */
 static void
-finish_task(QsThreadPool *pool)
+finish_task(QsThreadPool *const restrict pool)
 {
 	if (atomic_fetch_sub_explicit(&pool->in_flight, 1, memory_order_acq_rel) == 1) {
 		mtx_lock(&pool->mtx);
@@ -72,11 +99,17 @@ finish_task(QsThreadPool *pool)
 	}
 }
 
+/**
+ * Laço principal de cada thread operária do pool
+ *
+ * @param arg Ponteiro para a estrutura `QsWorker` correspondente
+ * @return Zero ao encerrar normalmente
+ */
 static int
-worker_main(void *arg)
+worker_main(void *const restrict arg)
 {
-	QsWorker *worker = (QsWorker *)arg;
-	QsThreadPool *pool = worker->pool;
+	const QsWorker *const restrict worker = (const QsWorker *)arg;
+	QsThreadPool *const restrict pool = worker->pool;
 
 	if (worker->cpu_id >= 0)
 		(void)qs_pin_current_thread(worker->cpu_id);
@@ -100,11 +133,11 @@ worker_main(void *arg)
 }
 
 QsThreadPool *
-qs_threadpool_create(size_t num_threads, const int *pin_cpus, size_t num_pin_cpus)
+qs_threadpool_create(const size_t num_threads, const int *const restrict pin_cpus, const size_t num_pin_cpus)
 {
 	ERRNOCHECK(num_threads == 0, EINVAL, err_null);
 
-	QsThreadPool *pool = calloc(1, sizeof(*pool));
+	QsThreadPool *const restrict pool = calloc(1, sizeof(*pool));
 	ERRNOCHECK(pool == nullptr, ENOMEM, err_null);
 
 	pool->num_threads = num_threads;
@@ -155,7 +188,7 @@ err_null:
 }
 
 void
-qs_threadpool_destroy(QsThreadPool *pool)
+qs_threadpool_destroy(QsThreadPool *const restrict pool)
 {
 	if (pool == nullptr)
 		return;
@@ -180,7 +213,7 @@ qs_threadpool_destroy(QsThreadPool *pool)
 }
 
 bool
-qs_threadpool_submit(QsThreadPool *pool, QsTaskFn fn, void *arg)
+qs_threadpool_submit(QsThreadPool *const restrict pool, const QsTaskFn fn, void *const restrict arg)
 {
 	if (fn == nullptr)
 		return false;
@@ -208,6 +241,7 @@ qs_threadpool_submit(QsThreadPool *pool, QsTaskFn fn, void *arg)
 		return true;
 	}
 
+	// Executa diretamente na thread chamadora quando a fila atinge a capacidade máxima
 	mtx_unlock(&pool->mtx);
 	fn(arg);
 	finish_task(pool);
@@ -215,12 +249,13 @@ qs_threadpool_submit(QsThreadPool *pool, QsTaskFn fn, void *arg)
 }
 
 void
-qs_threadpool_wait_all(QsThreadPool *pool)
+qs_threadpool_wait_all(QsThreadPool *const restrict pool)
 {
 	if (pool == nullptr)
 		return;
 
 	mtx_lock(&pool->mtx);
+	// A thread chamadora auxilia drenando tarefas pendentes para evitar deadlock em chamadas aninhadas
 	while (atomic_load_explicit(&pool->in_flight, memory_order_acquire) > 0) {
 		QsTask task = { 0 };
 		if (pop_task_locked(pool, &task)) {
@@ -236,19 +271,19 @@ qs_threadpool_wait_all(QsThreadPool *pool)
 }
 
 size_t
-qs_threadpool_num_threads(const QsThreadPool *pool)
+qs_threadpool_num_threads(const QsThreadPool *const restrict pool)
 {
 	return pool != nullptr ? pool->num_threads : 0;
 }
 
 size_t
-qs_threadpool_pending_tasks(const QsThreadPool *pool)
+qs_threadpool_pending_tasks(const QsThreadPool *const restrict pool)
 {
 	return pool != nullptr ? atomic_load_explicit(&pool->pending, memory_order_relaxed) : 0;
 }
 
 int
-qs_threadpool_worker_cpu(const QsThreadPool *pool, size_t worker_idx)
+qs_threadpool_worker_cpu(const QsThreadPool *const restrict pool, const size_t worker_idx)
 {
 	if (pool == nullptr || worker_idx >= pool->num_threads)
 		return -1;

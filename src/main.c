@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: ISC
 
+/**
+ * @file main.c
+ * @brief Ponto de entrada da CLI, execução em duas passagens e gravação dos CSVs de benchmark
+ *
+ * Orquestra a leitura de argumentos da linha de comando, a detecção de topologia do
+ * host, o carregamento dos planos `.qs`, a compilação JIT das variantes e o laço
+ * experimental. Para cada combinação de dataset, tamanho e variante, executa a
+ * passagem limpa sob PMU e relógio monotônico seguida da passagem instrumentada para
+ * comparações e trocas, validando a ordenação antes de gravar resultados em CSV e
+ * atualizar a interface de progresso.
+ */
+
 #include "jit.h"
 #include "metrics.h"
 #include "parser.h"
@@ -18,7 +30,7 @@
 #include <sys/stat.h>
 
 static void
-mkdir_parents(const char *file_path)
+mkdir_parents(const char *const restrict file_path)
 {
 	if (!file_path)
 		return;
@@ -33,18 +45,24 @@ mkdir_parents(const char *file_path)
 	}
 }
 
+/**
+ * Calcula o total de passos entre aquecimento e repetições para dimensionar o progresso
+ *
+ * @param plan Plano de simulação já analisado
+ * @return Total de passos previstos, no mínimo um
+ */
 static size_t
-count_plan_steps(const QsSimPlan *plan)
+count_plan_steps(const QsSimPlan *const restrict plan)
 {
 	size_t total = 0;
-	size_t default_reps = plan->host.repetitions > 0 ? plan->host.repetitions : 5;
-	size_t warmup = plan->host.warmup;
+	const size_t default_reps = plan->host.repetitions > 0 ? plan->host.repetitions : 5;
+	const size_t warmup = plan->host.warmup;
 
 	for (size_t bi = 0; bi < plan->num_benchmarks; bi++) {
-		const QsBenchmarkSpec *bm = &plan->benchmarks[bi];
-		size_t reps = bm->repetitions > 0 ? bm->repetitions : default_reps;
+		const QsBenchmarkSpec *const restrict bm = &plan->benchmarks[bi];
+		const size_t reps = bm->repetitions > 0 ? bm->repetitions : default_reps;
 		for (size_t di = 0; di < bm->num_datasets; di++) {
-			const char *ds_name = bm->dataset_names[di];
+			const char *const restrict ds_name = bm->dataset_names[di];
 			const QsDatasetSpec *ds = nullptr;
 			for (size_t k = 0; k < plan->num_datasets; k++) {
 				if (strcmp(plan->datasets[k].name, ds_name) == 0) {
@@ -54,26 +72,27 @@ count_plan_steps(const QsSimPlan *plan)
 			}
 			if (!ds)
 				continue;
-			size_t n_sizes = ds->num_sizes > 0 ? ds->num_sizes : 1;
+			const size_t n_sizes = ds->num_sizes > 0 ? ds->num_sizes : 1;
 			total += n_sizes * bm->num_variants * (warmup + reps);
 		}
 	}
 	return total > 0 ? total : 1;
 }
 
+/// Opções e caminhos de simulação extraídos da linha de comando
 typedef struct {
-	bool no_tui;
-	bool headless;
-	bool force_static_jit;
-	bool dry_run;
-	const char *sysinfo_csv;
-	const char *sysinfo_tex;
-	const char **files;
-	size_t n_files;
+	bool no_tui; ///< Força fallback para a barra `pbar` em vez de OpenTUI
+	bool headless; ///< Desativa toda saída interativa de progresso
+	bool force_static_jit; ///< Ignora recompilação JIT e força o kernel estático
+	bool dry_run; ///< Apenas analisa e valida os arquivos `.qs` sem executar
+	const char *sysinfo_csv; ///< Caminho opcional para exportar topologia em CSV
+	const char *sysinfo_tex; ///< Caminho opcional para exportar topologia em LaTeX
+	const char **files; ///< Lista de arquivos `.qs` informados como argumentos posicionais
+	size_t n_files; ///< Quantidade de entradas em `files`
 } CliArgs;
 
 static void
-print_usage(const char *prog)
+print_usage(const char *const restrict prog)
 {
 	fprintf(stderr,
 		"Usage: %s [options] <simulation.qs> [more.qs ...]\n"
@@ -88,10 +107,21 @@ print_usage(const char *prog)
 		prog);
 }
 
+/**
+ * Analisa `sim_path` e executa todos os benchmarks declarados com telemetria e verificação
+ *
+ * @param sim_path Caminho do arquivo de simulação `.qs`
+ * @param cli Opções de linha de comando ativas
+ * @param host_info Topologia detectada do hospedeiro
+ * @param jit_cache Cache compartilhado de módulos compilados sob demanda
+ * @param ui Interface de progresso ativa, ou nulo no modo silencioso
+ * @return Zero em sucesso, menos um em erro de leitura, análise ou alocação
+ */
 static int
-run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *host_info, QsJitCache *jit_cache, QsUi *ui)
+run_simulation_file(const char *const restrict sim_path, const CliArgs *const restrict cli, const QsHostInfo *const restrict host_info,
+		    QsJitCache *const restrict jit_cache, QsUi *const restrict ui)
 {
-	QsSimPlan *plan = calloc(1, sizeof(*plan));
+	QsSimPlan *const restrict plan = calloc(1, sizeof(*plan));
 	if (!plan)
 		return -1;
 
@@ -116,12 +146,10 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 		if (plan->variants[vi].cfg.exec_mode == QS_EXEC_PARALLEL && plan->variants[vi].cfg.parallel_threshold > max_threads)
 			max_threads = plan->variants[vi].cfg.parallel_threshold;
 
-	QsThreadPool *pool = nullptr;
-	if (max_threads > 1)
-		pool = qs_threadpool_create(max_threads, plan->host.pin_cpus, plan->host.num_pin_cpus);
+	QsThreadPool *const restrict pool = max_threads > 1 ? qs_threadpool_create(max_threads, plan->host.pin_cpus, plan->host.num_pin_cpus) : nullptr;
 
-	size_t llc_bytes = host_info->l3_bytes > 0 ? host_info->l3_bytes : (32ULL * 1024ULL * 1024ULL);
-	QsMetricsCtx *metrics = qs_metrics_create(plan->host.enable_pmu, llc_bytes);
+	const size_t llc_bytes = host_info->l3_bytes > 0 ? host_info->l3_bytes : (32ULL * 1024ULL * 1024ULL);
+	QsMetricsCtx *const restrict metrics = qs_metrics_create(plan->host.enable_pmu, llc_bytes);
 	if (!metrics) {
 		qs_threadpool_destroy(pool);
 		qs_sim_plan_destroy(plan);
@@ -129,17 +157,17 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 		return -1;
 	}
 
-	size_t total_steps = count_plan_steps(plan);
+	const size_t total_steps = count_plan_steps(plan);
 	size_t completed_steps = 0;
-	size_t default_reps = plan->host.repetitions > 0 ? plan->host.repetitions : 5;
-	size_t warmup = plan->host.warmup;
+	const size_t default_reps = plan->host.repetitions > 0 ? plan->host.repetitions : 5;
+	const size_t warmup = plan->host.warmup;
 
 	for (size_t bi = 0; bi < plan->num_benchmarks; bi++) {
-		const QsBenchmarkSpec *bm = &plan->benchmarks[bi];
-		size_t reps = bm->repetitions > 0 ? bm->repetitions : default_reps;
-		bool bm_cold_cache = (bm->cold_cache_override >= 0) ? (bool)bm->cold_cache_override : plan->host.cold_cache;
+		const QsBenchmarkSpec *const restrict bm = &plan->benchmarks[bi];
+		const size_t reps = bm->repetitions > 0 ? bm->repetitions : default_reps;
+		const bool bm_cold_cache = (bm->cold_cache_override >= 0) ? (bool)bm->cold_cache_override : plan->host.cold_cache;
 
-		FILE *csv_fp = nullptr;
+		FILE *restrict csv_fp = nullptr;
 		if (bm->output_csv[0] != '\0') {
 			mkdir_parents(bm->output_csv);
 			csv_fp = fopen(bm->output_csv, "w");
@@ -155,7 +183,7 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 		}
 
 		for (size_t di = 0; di < bm->num_datasets; di++) {
-			const char *ds_name = bm->dataset_names[di];
+			const char *const restrict ds_name = bm->dataset_names[di];
 			const QsDatasetSpec *ds = nullptr;
 			for (size_t k = 0; k < plan->num_datasets; k++) {
 				if (strcmp(plan->datasets[k].name, ds_name) == 0) {
@@ -166,21 +194,21 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 			if (!ds)
 				continue;
 
-			size_t default_sz = 1000;
-			const size_t *sizes = ds->num_sizes > 0 ? ds->sizes : &default_sz;
-			size_t n_sizes = ds->num_sizes > 0 ? ds->num_sizes : 1;
+			const size_t default_sz = 1000;
+			const size_t *const restrict sizes = ds->num_sizes > 0 ? ds->sizes : &default_sz;
+			const size_t n_sizes = ds->num_sizes > 0 ? ds->num_sizes : 1;
 
 			for (size_t si = 0; si < n_sizes; si++) {
-				size_t n = sizes[si];
+				const size_t n = sizes[si];
 
-				/* Pre-generate identical input vectors for all variants */
-				QsVec *rep_vecs = calloc(reps, sizeof(*rep_vecs));
+				// Pré-gera vetores de entrada idênticos para comparar todas as variantes sobre os mesmos dados
+				QsVec *const restrict rep_vecs = calloc(reps, sizeof(*rep_vecs));
 				if (!rep_vecs)
 					continue;
 
 				bool gen_ok = true;
 				for (size_t r = 0; r < reps; r++) {
-					uint64_t seed_override = (r == 0) ? 0 : (0x9E3779B97F4A7C15ULL * (r + 1));
+					const uint64_t seed_override = (r == 0) ? 0 : (0x9E3779B97F4A7C15ULL * (r + 1));
 					rep_vecs[r] = qs_vexpr_eval(ds->expr, n, plan, seed_override);
 					if (n > 0 && !rep_vecs[r].data) {
 						gen_ok = false;
@@ -195,7 +223,7 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 				}
 
 				for (size_t vi = 0; vi < bm->num_variants; vi++) {
-					const char *var_name = bm->variant_names[vi];
+					const char *const restrict var_name = bm->variant_names[vi];
 					const QsVariantSpec *var = nullptr;
 					for (size_t k = 0; k < plan->num_variants; k++) {
 						if (strcmp(plan->variants[k].name, var_name) == 0) {
@@ -206,22 +234,19 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 					if (!var)
 						continue;
 
-					QsJitOptions jopts = var->jit;
-					if (cli->force_static_jit)
-						jopts = qs_jit_options_default();
-
-					const QsJitModule *mod = qs_jit_acquire(jit_cache, &jopts);
+					const QsJitOptions jopts = cli->force_static_jit ? qs_jit_options_default() : var->jit;
+					const QsJitModule *const restrict mod = qs_jit_acquire(jit_cache, &jopts);
 					if (!mod)
 						continue;
 
 					QsConfig cfg = var->cfg;
 					cfg.pool = pool;
 					cfg.seed = 0xC0FFEE123456ULL;
-					size_t threads = (cfg.exec_mode == QS_EXEC_PARALLEL && cfg.parallel_threshold > 0) ? cfg.parallel_threshold : 1;
+					const size_t threads = (cfg.exec_mode == QS_EXEC_PARALLEL && cfg.parallel_threshold > 0) ? cfg.parallel_threshold : 1;
 
-					/* Warmup passes */
+					// Executa passadas de aquecimento descartadas antes da medição cronometrada
 					for (size_t w = 0; w < warmup; w++) {
-						QsVec *work = qs_vec_clone(&rep_vecs[0]);
+						QsVec *const restrict work = qs_vec_clone(&rep_vecs[0]);
 						if (work) {
 							QsRunStats st = { 0 };
 							(void)mod->run_clean(work->data, work->len, &cfg, &st);
@@ -230,7 +255,7 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 						completed_steps++;
 					}
 
-					double *ns_samples = calloc(reps, sizeof(double));
+					double *const restrict ns_samples = calloc(reps, sizeof(double));
 					double sum_ns = 0.0;
 					double min_ns = 1e30;
 					double max_ns = 0.0;
@@ -248,7 +273,7 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 					bool any_depth_exceeded = false;
 
 					for (size_t r = 0; r < reps; r++) {
-						QsVec *work = qs_vec_clone(&rep_vecs[r]);
+						QsVec *const restrict work = qs_vec_clone(&rep_vecs[r]);
 						if (!work)
 							continue;
 
@@ -260,7 +285,7 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 
 						qs_metrics_begin(metrics);
 						(void)mod->run_clean(work->data, work->len, &cfg, &clean_st);
-						QsPerfSnapshot snap = qs_metrics_end(metrics);
+						const QsPerfSnapshot snap = qs_metrics_end(metrics);
 
 						if (clean_st.depth_limit_exceeded)
 							any_depth_exceeded = true;
@@ -278,12 +303,12 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 						}
 						qs_vec_destroy(work);
 
-						/* Second pass for exact comparisons/swaps/moves */
+						// Segunda passada instrumentada para contagens exatas sem contaminar tempo nem PMU
 						uint64_t rep_cmp = 0;
 						uint64_t rep_swp = 0;
 						uint64_t rep_mov = 0;
 						if (bm->metrics_mask & (QS_METRIC_COMPARISONS | QS_METRIC_SWAPS | QS_METRIC_MOVES)) {
-							QsVec *cwork = qs_vec_clone(&rep_vecs[r]);
+							QsVec *const restrict cwork = qs_vec_clone(&rep_vecs[r]);
 							if (cwork) {
 								cfg.seed = 0xC0FFEE123456ULL + r;
 								QsRunStats cnt_st = { 0 };
@@ -297,7 +322,7 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 							}
 						}
 
-						double dns = (double)snap.monotonic_ns;
+						const double dns = (double)snap.monotonic_ns;
 						if (ns_samples)
 							ns_samples[r] = dns;
 						sum_ns += dns;
@@ -317,8 +342,8 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 
 						completed_steps++;
 						if (ui) {
-							int pin = plan->host.num_pin_cpus > 0 ? plan->host.pin_cpus[0] : 0;
-							QsUiTelemetry tel = {
+							const int pin = plan->host.num_pin_cpus > 0 ? plan->host.pin_cpus[0] : 0;
+							const QsUiTelemetry tel = {
 								.benchmark_name = bm->name,
 								.dataset_name = ds->name,
 								.variant_name = var->name,
@@ -342,24 +367,24 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 						}
 					}
 
-					double mean_ns = sum_ns / (double)reps;
+					const double mean_ns = sum_ns / (double)reps;
 					double var_ns = 0.0;
 					if (ns_samples && reps > 1) {
 						for (size_t r = 0; r < reps; r++) {
-							double d = ns_samples[r] - mean_ns;
+							const double d = ns_samples[r] - mean_ns;
 							var_ns += d * d;
 						}
 						var_ns /= (double)(reps - 1);
 					}
-					double stddev_ns = sqrt(var_ns);
+					const double stddev_ns = sqrt(var_ns);
 					free(ns_samples);
 
-					double mean_cyc = sum_cycles / (double)reps;
-					double mean_ins = sum_inst / (double)reps;
-					double ipc = mean_cyc > 0.0 ? (mean_ins / mean_cyc) : 0.0;
-					double mean_br = sum_branches / (double)reps;
-					double mean_bm = sum_bmisses / (double)reps;
-					double bm_pct = mean_br > 0.0 ? (100.0 * mean_bm / mean_br) : 0.0;
+					const double mean_cyc = sum_cycles / (double)reps;
+					const double mean_ins = sum_inst / (double)reps;
+					const double ipc = mean_cyc > 0.0 ? (mean_ins / mean_cyc) : 0.0;
+					const double mean_br = sum_branches / (double)reps;
+					const double mean_bm = sum_bmisses / (double)reps;
+					const double bm_pct = mean_br > 0.0 ? (100.0 * mean_bm / mean_br) : 0.0;
 
 					if (csv_fp) {
 						fprintf(csv_fp,
@@ -396,17 +421,24 @@ run_simulation_file(const char *sim_path, const CliArgs *cli, const QsHostInfo *
 	return 0;
 }
 
+/**
+ * Interpreta argumentos da CLI, exporta `sysinfo` opcional e executa os planos de simulação
+ *
+ * @param argc Quantidade de argumentos recebidos
+ * @param argv Vetor de strings de argumentos
+ * @return `EXIT_SUCCESS` quando todas as simulações concluem sem erro, `EXIT_FAILURE` caso contrário
+ */
 int
-main(int argc, char **argv)
+main(const int argc, char **const restrict argv)
 {
 	CliArgs cli = { 0 };
-	const char **files = calloc((size_t)argc, sizeof(*files));
+	const char **const restrict files = calloc((size_t)argc, sizeof(*files));
 	if (!files)
 		return EXIT_FAILURE;
 	cli.files = files;
 
 	for (int i = 1; i < argc; i++) {
-		const char *arg = argv[i];
+		const char *const arg = argv[i];
 		if (strcmp(arg, "--no-tui") == 0) {
 			cli.no_tui = true;
 		} else if (strcmp(arg, "--headless") == 0 || strcmp(arg, "-q") == 0) {
@@ -455,15 +487,13 @@ main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
-	QsJitCache *jit_cache = qs_jit_cache_create("build/jit");
+	QsJitCache *const restrict jit_cache = qs_jit_cache_create("build/jit");
 	if (!jit_cache) {
 		free(files);
 		return EXIT_FAILURE;
 	}
 
-	QsUi *ui = nullptr;
-	if (!cli.headless && !cli.dry_run)
-		ui = qs_ui_create(0, !cli.no_tui, nullptr);
+	QsUi *const restrict ui = (!cli.headless && !cli.dry_run) ? qs_ui_create(0, !cli.no_tui, nullptr) : nullptr;
 
 	int status = EXIT_SUCCESS;
 	for (size_t i = 0; i < cli.n_files; i++)
