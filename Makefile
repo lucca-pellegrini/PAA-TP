@@ -1,6 +1,11 @@
 CC := clang
+RAW_CC := $(CC)
 LEX := flex
 YACC := bison
+
+# Disable built-in yacc/lex -> .c rules so Make never clobbers src/parser.c
+%.c: %.y
+%.c: %.l
 
 override CFLAGS += -std=c23 -Wall -Wextra -Wpedantic -O3 -D_GNU_SOURCE -fPIC
 override CPPFLAGS += -Iinclude -Ibuild/gen -DQS_SOURCE_ROOT=\"$(CURDIR)\"
@@ -32,9 +37,46 @@ DEPS := $(patsubst $(OBJ_DIR)/%.o,$(DEP_DIR)/%.d,$(OBJS))
 
 JSON_FRAGMENTS := $(patsubst $(OBJ_DIR)/%.o,$(BUILD_DIR)/%.json,$(OBJS))
 
-.PHONY: all clean distclean format compiledb pgo test cov coverage tui report
+.PHONY: all help clean distclean format compiledb pgo test cov coverage tui report
 
 all: $(TARGET)
+
+help:
+	@echo "Quicksort Experimental Benchmark Suite — Makefile"
+	@echo
+	@echo "Usage: make [<OPTION>=<VALUE>...] [<TARGET>]"
+	@echo
+	@echo "Possible targets:"
+	@echo "  help          Display this help page."
+	@echo "  all           Build the benchmark binary at ‘./$(TARGET)’."
+	@echo "                  Requires a C23-capable compiler, Flex, and GNU Bison."
+	@echo "                  This is the default target if none is specified."
+	@echo "  tui           Build the optional OpenTUI plugin at ‘$(BUILD_DIR)/libqs_tui.so’."
+	@echo "                  Requires ‘bun’ and ‘zig’."
+	@echo "  test          Run the Zig unit and fuzz test suite in ‘tests/’."
+	@echo "                  Requires ‘zig’."
+	@echo "  cov, coverage Run code coverage over the unit tests and all simulations in"
+	@echo "                  ‘simulations/’. Requires ‘kcov’ and ‘zig’."
+	@echo "  pgo           Rebuild ‘./$(TARGET)’ with LLVM profile-guided optimization"
+	@echo "                  trained on ‘simulations/0*.qs’ and ‘simulations/1*.qs’."
+	@echo "                  Requires ‘llvm-profdata’."
+	@echo "  report        Run the canonical report suites and compile ‘report/main.tex’"
+	@echo "                  via ‘latexmk -pdflua’."
+	@echo "  compiledb     Generate ‘compile_commands.json’ using ‘clang -MJ’."
+	@echo "  format        Format all C sources and headers with ‘clang-format’."
+	@echo "  clean         Remove ‘$(BUILD_DIR)/’, ‘./$(TARGET)’, ‘compile_commands.json’,"
+	@echo "                  and PGO profile data."
+	@echo "  distclean     Remove everything generated, including Zig caches, ‘report/data/’,"
+	@echo "                  and LaTeX outputs (keeps ‘tui/node_modules’ and ‘report/.venv’)."
+	@echo
+	@echo "Options:"
+	@echo "  CC            C compiler to use. Defaults to ‘clang’ (uses ‘ccache’ if found)."
+	@echo "  LEX           Lexical analyzer generator to use. Defaults to ‘flex’."
+	@echo "  YACC          Parser generator to use. Defaults to ‘bison’."
+	@echo "  CFLAGS        Extra C compiler flags appended to the default C23 flags."
+	@echo "  LDFLAGS       Extra linker flags appended to the default linker flags."
+	@echo "  TARGET        Output binary path. Defaults to ‘quicksort’."
+	@echo "  BUILD_DIR     Directory where build artifacts are stored. Defaults to ‘build’."
 
 $(TARGET): $(GEN_H) $(OBJS)
 	$(CC) $(CFLAGS) $(OBJS) -o $@ $(LDFLAGS)
@@ -88,15 +130,15 @@ cov coverage: $(GEN_H) $(GEN_C)
 
 compiledb: $(GEN_H) $(GEN_C) | $(BUILD_DIR)
 	@rm -f $(BUILD_DIR)/*.json
-	@$(MAKE) --always-make $(JSON_FRAGMENTS)
+	@$(MAKE) $(JSON_FRAGMENTS)
 	@sed -e '1s/^/[\n/' -e '$$s/,$$/\n]/' $(JSON_FRAGMENTS) > compile_commands.json
 	@rm -f $(JSON_FRAGMENTS)
 
 $(BUILD_DIR)/%.json: src/%.c $(GEN_H) | $(BUILD_DIR)
-	$(patsubst ccache ,,$(CC)) $(CPPFLAGS) $(CFLAGS) -MJ $@ -c $< -o /dev/null
+	$(RAW_CC) $(CPPFLAGS) $(CFLAGS) -MJ $@ -c $< -o /dev/null
 
 $(BUILD_DIR)/%.json: $(GEN_DIR)/%.c $(GEN_H) | $(BUILD_DIR)
-	$(patsubst ccache ,,$(CC)) $(CPPFLAGS) $(CFLAGS) -MJ $@ -c $< -o /dev/null
+	$(RAW_CC) $(CPPFLAGS) $(CFLAGS) -Wno-unused-function -Wno-sign-compare -Wno-unused-parameter -Wno-unused-but-set-variable -MJ $@ -c $< -o /dev/null
 
 pgo:
 	$(MAKE) clean
