@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 const std = @import("std");
 
 // Catppuccin Mocha Palette
