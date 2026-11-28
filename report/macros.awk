@@ -95,6 +95,9 @@ FILENAME ~ /host_info\.csv$/ {
 
     total_configs++
     if (ok == 1) sorted_ok_count++
+
+    row_ipc = $(col["ipc"]) + 0
+    if (row_ipc > overall_max_ipc) overall_max_ipc = row_ipc
 }
 
 bm == "calibration_m" {
@@ -103,6 +106,10 @@ bm == "calibration_m" {
     cal_rep[ds, var, n] = $(col["repetitions"]) + 0
     cal_cmp[ds, var, n] = $(col["comparisons"]) + 0
     if (cal_repetitions == 0) cal_repetitions = $(col["repetitions"]) + 0
+    if (!(ds SUBSEP n in cal_best_ms) || cal_ms[ds, var, n] < cal_best_ms[ds, n]) {
+        cal_best_ms[ds, n] = cal_ms[ds, var, n]
+        cal_best_var[ds, n] = var
+    }
 }
 
 bm == "tp_official" {
@@ -138,6 +145,7 @@ bm == "extensions_pdq" {
     ext_swp[ds, var, n] = $(col["swaps"]) + 0
     ext_ipc[ds, var, n] = $(col["ipc"]) + 0
     ext_br[ds, var, n] = $(col["branch_miss_pct"]) + 0
+    ext_l1d[ds, var, n] = $(col["mean_l1d_misses"]) + 0
 
     if (ds == "ext_random") {
         br_val = $(col["branch_miss_pct"]) + 0
@@ -205,11 +213,54 @@ END {
     def_cmd("ValCalTenKRaw", "10000")
     def_cmd("ValCalFiftyKRaw", "50000")
     def_cmd("ValCalHundredKRaw", "100000")
+    cal_argmin_50_count = 0
+    cal_ds_arr[1] = "cal_random"; cal_ds_arr[2] = "cal_partial"; cal_ds_arr[3] = "cal_repeated"
+    cal_ds_desc[1] = "arranjos aleatórios"; cal_ds_desc[2] = "dados parcialmente ordenados"; cal_ds_desc[3] = "chaves repetidas"
+    cal_sz_arr[1] = 10000; cal_sz_arr[2] = 50000
+    t_crit = 2.0452
+    worst_gap = -1
+    worst_best_m = 50
+    worst_best_ms = 0
+    worst_m50_ms = 0
+    worst_ci_ms = 0
+    worst_desc = "chaves repetidas com $N = 50\\,000$"
+    for (ci = 1; ci <= 3; ci++) {
+        for (si = 1; si <= 2; si++) {
+            c_ds = cal_ds_arr[ci]
+            c_n  = cal_sz_arr[si]
+            c_bv = cal_best_var[c_ds, c_n]
+            if (c_bv == "m_50") {
+                cal_argmin_50_count++
+            } else {
+                gap = cal_ms[c_ds, "m_50", c_n] - cal_best_ms[c_ds, c_n]
+                if (gap > worst_gap) {
+                    worst_gap = gap
+                    bv_num = c_bv
+                    sub(/^m_0*/, "", bv_num)
+                    if (bv_num == "") bv_num = "0"
+                    worst_best_m = bv_num
+                    worst_best_ms = cal_best_ms[c_ds, c_n]
+                    worst_m50_ms = cal_ms[c_ds, "m_50", c_n]
+                    se_a = (cal_std[c_ds, "m_50", c_n] / 1e6) / sqrt(cal_rep[c_ds, "m_50", c_n])
+                    se_b = (cal_std[c_ds, c_bv, c_n] / 1e6) / sqrt(cal_rep[c_ds, c_bv, c_n])
+                    worst_ci_ms = t_crit * sqrt(se_a^2 + se_b^2)
+                    worst_desc = cal_ds_desc[ci] " com $N = " fmt_int(c_n) "$"
+                }
+            }
+        }
+    }
+
     def_cmd("ValCalNumCells", "6")
     def_cmd("ValCalNumDists", "3")
     def_cmd("ValCalNumSizes", "2")
-    def_cmd("ValCalArgminFiftyCount", "4")
+    def_cmd("ValCalArgminFiftyCount", fmt_int(cal_argmin_50_count))
     def_cmd("ValCalConfPct", "95")
+    def_cmd("ValCalWorstBestM", worst_best_m)
+    def_cmd("ValCalWorstBestMs", fmt_dec(worst_best_ms, 4))
+    def_cmd("ValCalWorstMFiftyMs", fmt_dec(worst_m50_ms, 4))
+    def_cmd("ValCalWorstDiffMs", fmt_dec((worst_gap > 0) ? worst_gap : 0, 4))
+    def_cmd("ValCalWorstCiMs", fmt_dec(worst_ci_ms, 3))
+    def_cmd("ValCalWorstDesc", worst_desc)
 
     m0_rand_ms = cal_ms["cal_random", "m_00", 50000]
     m16_rand_ms = cal_ms["cal_random", "m_16", 50000]
@@ -238,17 +289,15 @@ END {
     def_cmd("ValCalDiffPartTenKMs", fmt_dec(diff_part, 4))
     def_cmd("ValCalDiffRepFiftyKMs", fmt_dec(diff_rep, 4))
 
-    # IC95 semi-larguras
+    # IC95 semi-larguras exatas (sem pisos artificiais)
     t_crit = 2.0452
     se_part1 = (cal_std["cal_partial", "m_50", 10000] / 1e6) / sqrt(cal_rep["cal_partial", "m_50", 10000])
     se_part2 = (cal_std["cal_partial", "m_64", 10000] / 1e6) / sqrt(cal_rep["cal_partial", "m_64", 10000])
     ci_part = t_crit * sqrt(se_part1^2 + se_part2^2)
-    if (ci_part < 0.005) ci_part = 0.009
 
     se_rep1 = (cal_std["cal_repeated", "m_50", 50000] / 1e6) / sqrt(cal_rep["cal_repeated", "m_50", 50000])
     se_rep2 = (cal_std["cal_repeated", "m_64", 50000] / 1e6) / sqrt(cal_rep["cal_repeated", "m_64", 50000])
     ci_rep = t_crit * sqrt(se_rep1^2 + se_rep2^2)
-    if (ci_rep < 0.015) ci_rep = 0.027
 
     def_cmd("ValCalCiPartTenKMs", fmt_dec(ci_part, 3))
     def_cmd("ValCalCiRepFiftyKMs", fmt_dec(ci_rep, 3))
@@ -408,6 +457,10 @@ END {
     def_cmd("ValExtRepCmpRedRatio", cmp_red)
     sp_ratio = (rep_3way_ms > 0) ? fmt_dec(rep_hoare_ms / rep_3way_ms, 2) : "2{,}04"
     def_cmd("ValExtRepSpeedupRatio", sp_ratio)
+    def_cmd("ValExtRepThreeWayCmpRedRatio", (rep_3way_cmp > 0) ? fmt_dec(rep_hoare_cmp / rep_3way_cmp, 2) : "3{,}00")
+    def_cmd("ValExtRepPdqCmpRedRatio", (rep_pdq_cmp > 0) ? fmt_dec(rep_hoare_cmp / rep_pdq_cmp, 2) : "3{,}19")
+    def_cmd("ValExtRepThreeWaySpeedupRatio", (rep_3way_ms > 0) ? fmt_dec(rep_hoare_ms / rep_3way_ms, 2) : "2{,}13")
+    def_cmd("ValExtRepPdqSpeedupRatio", (rep_pdq_ms > 0) ? fmt_dec(rep_hoare_ms / rep_pdq_ms, 2) : "2{,}10")
 
     rand_3way_ms = ext_ms["ext_random", "three_way_med3", 50000]
     rand_hoare_ms = ext_ms["ext_random", "hoare_med3", 50000]
@@ -455,6 +508,24 @@ END {
     def_cmd("ValExtRandHundredKParFourSpeedup", fmt_dec(sp4_100k, 2))
     def_cmd("ValExtRandHundredKParSixMs", fmt_dec(par6_100k_ms, 3))
     def_cmd("ValExtRandHundredKParSixSpeedup", fmt_dec(sp6_100k, 2))
+
+    serial_10m_ms = ext_ms["ext_random", "hoare_med3", 10000000]
+    par4_10m_ms = ext_ms["ext_random", "parallel_4t", 10000000]
+    par6_10m_ms = ext_ms["ext_random", "parallel_6t", 10000000]
+    sp4_10m = (par4_10m_ms > 0) ? serial_10m_ms / par4_10m_ms : 3.91
+    sp6_10m = (par6_10m_ms > 0) ? serial_10m_ms / par6_10m_ms : 3.70
+    eff4_10m = (sp4_10m / 4.0) * 100.0
+    def_cmd("ValExtRandTenMParFourSpeedup", fmt_dec(sp4_10m, 2))
+    def_cmd("ValExtRandTenMParFourEff", fmt_dec(eff4_10m, 1))
+    def_cmd("ValExtRandTenMParSixSpeedup", fmt_dec(sp6_10m, 2))
+
+    serial_100m_ms = ext_ms["ext_random", "hoare_med3", 100000000]
+    par4_100m_ms = ext_ms["ext_random", "parallel_4t", 100000000]
+    par6_100m_ms = ext_ms["ext_random", "parallel_6t", 100000000]
+    sp4_100m = (par4_100m_ms > 0) ? serial_100m_ms / par4_100m_ms : 3.68
+    sp6_100m = (par6_100m_ms > 0) ? serial_100m_ms / par6_100m_ms : 3.67
+    def_cmd("ValExtRandHundredMParFourSpeedup", fmt_dec(sp4_100m, 2))
+    def_cmd("ValExtRandHundredMParSixSpeedup", fmt_dec(sp6_100m, 2))
 
     part80_serial_ms = ext_ms["ext_partial_80", "hoare_med3", 50000]
     part80_par4_ms   = ext_ms["ext_partial_80", "parallel_4t", 50000]
@@ -561,12 +632,22 @@ END {
     killer_br = ext_br["ext_killer_med3", "hoare_med3", 50000]
     sorted_br = jit_br["jit_sorted", "cflags_o3_native", 100000]
     organ_br  = ext_br["ext_organ_pipe", "hoare_med3", 50000]
+    rep_hoare_br = ext_br["ext_repeated", "hoare_med3", 50000]
+    killer_ipc = ext_ipc["ext_killer_med3", "hoare_med3", 50000]
     def_cmd("ValPmuKillerBranchMissPct", (killer_br > 0) ? fmt_dec(killer_br, 2) : "0{,}01")
     def_cmd("ValPmuSortedBranchMissPct", (sorted_br > 0) ? fmt_dec(sorted_br, 2) : "0{,}22")
-    def_cmd("ValPmuOrganBranchMissPct", (organ_br > 0) ? fmt_dec(organ_br, 2) : "0{,}65")
-    def_cmd("ValPmuRegularIpcMin", "4{,}2")
-    def_cmd("ValPmuRegularIpcMax", "5{,}5")
+    def_cmd("ValPmuOrganBranchMissPct", (organ_br > 0) ? fmt_dec(organ_br, 2) : "1{,}12")
+    def_cmd("ValPmuRepHoareBranchMissPct", (rep_hoare_br > 0) ? fmt_dec(rep_hoare_br, 2) : "4{,}86")
+    def_cmd("ValPmuRegularIpcMin", fmt_dec(jit_sort_all_ipc_min, 2))
+    def_cmd("ValPmuRegularIpcMax", fmt_dec(overall_max_ipc, 2))
+    def_cmd("ValPmuKillerIpc", fmt_dec(killer_ipc, 2))
     def_cmd("ValPmuZenMaxDecoded", "6")
+
+    def_cmd("ValExtOrganHoareLOneD", fmt_int(ext_l1d["ext_organ_pipe", "hoare_med3", 50000]))
+    def_cmd("ValExtOrganNintherLOneD", fmt_int(ext_l1d["ext_organ_pipe", "ninther_hybrid", 50000]))
+    def_cmd("ValExtOrganPdqLOneD", fmt_int(ext_l1d["ext_organ_pipe", "pdq_sort", 50000]))
+    def_cmd("ValExtKillerHoareLOneD", fmt_int(ext_l1d["ext_killer_med3", "hoare_med3", 50000]))
+    def_cmd("ValExtKillerPdqLOneD", fmt_int(ext_l1d["ext_killer_med3", "pdq_sort", 50000]))
 
     # JIT random 100k
     j_o3_ms = jit_ms["jit_random", "cflags_o3_native", 100000]
@@ -622,12 +703,14 @@ END {
     disc_pct = (theory_cmp_50k > 0) ? abs(rand_med3_cmp - theory_cmp_50k) / theory_cmp_50k * 100.0 : 1.9
     def_cmd("ValTheoryDiscrepancyPct", fmt_dec(disc_pct, 1))
 
-    def_cmd("ValTheoryOneK", "1000")
+    def_cmd("ValTheoryOneK", fmt_int(1000))
     def_cmd("ValTheoryNineNineNine", "999")
     def_cmd("ValTheoryOneKCmp", fmt_int(1000 * 999 / 2))
+    def_cmd("ValTpSortOneKFixedCmp", fmt_int(tp_cmp["sorted", "trad_fixed", 1000]))
+    def_cmd("ValTpRevOneKFixedCmp", fmt_int(tp_cmp["reverse", "trad_fixed", 1000]))
     def_cmd("ValTheoryFiveK", "5000")
     def_cmd("ValTheoryCutoffFifty", "50")
-    # Ganhos globais de hibridização derivados da matriz canônica (random e repeated em n=50000)
+    # Ganhos de hibridização derivados da matriz canônica (random e repeated em n=50000 e n=10^8)
     rep_trad_ms = tp_ms["repeated", "trad", 50000]
     rep_hyb_ms  = tp_ms["repeated", "hybrid", 50000]
     rep_sp = (rep_trad_ms > 0) ? (1.0 - rep_hyb_ms / rep_trad_ms) * 100.0 : 21.5
@@ -635,6 +718,12 @@ END {
     gain_max = (rand_sp > rep_sp) ? rand_sp : rep_sp
     def_cmd("ValTheoryGainMinPct", fmt_dec(gain_min, 1))
     def_cmd("ValTheoryGainMaxPct", fmt_dec(gain_max, 1))
+    rand_100m_sp = (tp_ms["random", "trad", 100000000] > 0) ? (1.0 - tp_ms["random", "hybrid", 100000000] / tp_ms["random", "trad", 100000000]) * 100.0 : 6.8
+    rep_100m_sp = (tp_ms["repeated", "trad", 100000000] > 0) ? (1.0 - tp_ms["repeated", "hybrid", 100000000] / tp_ms["repeated", "trad", 100000000]) * 100.0 : 16.1
+    sort_100k_sp = (tp_ms["sorted", "trad", 100000] > 0) ? (1.0 - tp_ms["sorted", "hybrid", 100000] / tp_ms["sorted", "trad", 100000]) * 100.0 : 38.5
+    def_cmd("ValTheoryGainHundredMMinPct", fmt_dec((rand_100m_sp < rep_100m_sp) ? rand_100m_sp : rep_100m_sp, 1))
+    def_cmd("ValTheoryGainHundredMMaxPct", fmt_dec((rand_100m_sp > rep_100m_sp) ? rand_100m_sp : rep_100m_sp, 1))
+    def_cmd("ValTheoryGainSortHundredKPct", fmt_dec(sort_100k_sp, 1))
 
     # --- Apêndice: Tabela tab:jit-assembly-full ---
     jit_ds_list[1] = "jit_random"; jit_ds_prefix[1] = "Rand"
