@@ -3,6 +3,7 @@
 #MISE tools       = { "bun" = "1.4.4" }
 #MISE sources     = [ "tui/package.json", "tui/bun.lock" ]
 #MISE outputs     = [ "tui/node_modules/@opentui/core/package.json" ]
+#MISE hide        = true
 set -e
 cd tui
 bun install

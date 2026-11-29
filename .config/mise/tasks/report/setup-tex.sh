@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-
-set -euo pipefail
-
 #MISE description = "Survey report/*.tex and report/*.sty for missing packages and install them via tlmgr"
 #MISE tools       = { "conda:bash" = "5.3.0", "tinytex" = "2026.04", perl = "5.42.2" }
+#MISE hide        = true
+set -euo pipefail
 
 pkgs=()
 for sty in $(grep -rhE '\\(usepackage|RequirePackage)(\[[^]]*\])?\{[^}]+\}' report/ 2>/dev/null \
