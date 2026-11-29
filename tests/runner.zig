@@ -24,9 +24,9 @@ pub fn log(
     args: anytype,
 ) void {
     @disableInstrumentation();
-    if (@intFromEnum(level) <= @intFromEnum(std.log.Level.err))
+    if (@backingInt(level) <= @backingInt(std.log.Level.err))
         log_err_count +|= 1;
-    if (@intFromEnum(level) <= @intFromEnum(std.testing.log_level)) {
+    if (@backingInt(level) <= @backingInt(std.testing.log_level)) {
         std.debug.print(
             "[" ++ @tagName(scope) ++ "] (" ++ @tagName(level) ++ "): " ++ fmt ++ "\n",
             args,
