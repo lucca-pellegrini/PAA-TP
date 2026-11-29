@@ -49,18 +49,20 @@ raw_args = true
 run = "doxygen"
 
 [tasks.demo]
-description = "Launch the interactive 60fps OpenTUI Quicksort visualizer"
+description = "Launch the interactive OpenTUI Quicksort visualizer"
 depends = ["build:demo-bridge", "tui:install"]
 tools = { "bun" = "1.4.4" }
 raw_args = true
+raw = true
 run = "bun tui/demo/index.ts"
 
 [tasks.present]
-description = "Launch the animated 60fps OpenTUI presentation (pt-BR)"
+description = "Launch the animated OpenTUI presentation"
 alias = "presentation"
 depends = ["build:demo-bridge", "tui:install"]
 tools = { "bun" = "1.4.4" }
 raw_args = true
+raw = true
 run = "bun tui/presentation/index.ts"
 
 [tasks.test]
