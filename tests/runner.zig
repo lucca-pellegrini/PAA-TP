@@ -171,7 +171,7 @@ fn printTestLine(
 
     const prefix_len: usize = 9;
     const used = prefix_len + name_len + suffix_len;
-    const target_width: usize = 120;
+    const target_width: usize = 140;
 
     if (used < target_width) {
         const padding = target_width - used;
