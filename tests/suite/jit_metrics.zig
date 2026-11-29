@@ -137,7 +137,7 @@ test "metrics: create, thrash_cache, begin, end, destroy with monotonic_ns > 0" 
 }
 
 test "jit: static fastpath and dynamic .so/.s compilation + execution" {
-    const jit_dir = "/tmp/opencode/qs_jit_test";
+    const jit_dir = "/tmp/qs_jit_test";
     const cache = c.qs_jit_cache_create(jit_dir);
     try testing.expect(cache != null);
     defer c.qs_jit_cache_destroy(cache);

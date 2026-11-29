@@ -136,8 +136,8 @@ test "sysinfo: detect host topology and emit CSV/LaTeX" {
     try testing.expect(info.num_caches > 0);
     try testing.expect(info.caches[0].size_bytes > 0);
 
-    const csv_path = "/tmp/opencode/test_sysinfo.csv";
-    const tex_path = "/tmp/opencode/test_sysinfo.tex";
+    const csv_path = "/tmp/qs_test_sysinfo.csv";
+    const tex_path = "/tmp/qs_test_sysinfo.tex";
     defer {
         _ = unlink(csv_path);
         _ = unlink(tex_path);
@@ -148,7 +148,7 @@ test "sysinfo: detect host topology and emit CSV/LaTeX" {
 }
 
 test "ui: headless and fallback when libqs_tui.so is absent" {
-    const ui = c.qs_ui_create(10, true, "/tmp/opencode/nonexistent_libqs_tui.so");
+    const ui = c.qs_ui_create(10, true, "/tmp/qs_nonexistent_libqs_tui.so");
     try testing.expect(ui != null);
     defer c.qs_ui_destroy(ui);
 
