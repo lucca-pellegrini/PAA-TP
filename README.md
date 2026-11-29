@@ -102,7 +102,7 @@ apêndices. O motor de simulação utiliza uma linguagem declarativa própria
 (`*.qs`) analisada por Flex e Bison reentrantes, com álgebra vetorial para
 concatenação, intercalação, mistura, inversão, fatiamento, ordenação parcial
 contínua e geradores sintéticos como tubo de órgão e o adversário de McIlroy
-(documentados em `simulations/README.md`).
+(documentados em [simulations/README.md](simulations/README.md)).
 
 Na camada de ordenação (`src/quicksort_kernel.c`), o programa oferece
 particionamento de Lomuto, particionamento ternário em três vias de Bentley e
@@ -120,15 +120,78 @@ dinâmico de cache frio de `2×LLC`, e `src/jit.c` compila variantes sob demanda
 em bibliotecas compartilhadas `.so` e listagens assembly Intel `.s` via `clang`
 e `dlopen` (`simulations/jit_assembly.qs`).
 
-O projeto dispõe ainda de suíte de testes unitários e de fuzzing em Zig (`make
-test`), cobertura de código integrada via `kcov` (`make cov`), compilação com
-otimização guiada por perfil via LLVM (`make pgo`), plugin opcional de
-monitoramento em OpenTUI (`make tui`), visualizador interativo em 60fps para
-acompanhar passo a passo ou em corrida qualquer arquivo `.qs` (`make demo`) e
-apresentação animada no terminal acompanhada de roteiro em português (`make
-present` e `tui/presentation/ROTEIRO.md`).
+O projeto dispõe ainda de suíte de testes unitários e de fuzzing em Zig
+([tests/README.md](tests/README.md)), cobertura de código integrada via kcov
+(`make cov`), compilação com otimização guiada por perfil via LLVM (`make pgo`),
+plugin opcional de monitoramento em OpenTUI ([tui/README.md](tui/README.md)),
+visualizador interativo em 60fps para acompanhar passo a passo ou em corrida
+qualquer simulação ([tui/demo/README.md](tui/demo/README.md)) e apresentação
+animada no terminal em português
+([tui/presentation/README.md](tui/presentation/README.md)). Na microarquitetura
+AMD Zen 3, a correlação entre os contadores de hardware e as listagens assembly
+geradas dinamicamente evidencia o chamado _paradoxo do preditor de desvios_: em
+chaves aleatórias, a alta entropia dos ramos de partição satura o preditor de
+saltos e a cache L1d, de modo que o desenrolamento de laços e a vetorização
+alteram diretamente o IPC medido.
+
+## Documentação dos Módulos
+
+A documentação detalhada de cada subsistema encontra-se distribuída junto ao seu
+respectivo código-fonte. A linguagem declarativa `.qs`, o parser reentrante em
+Flex e Bison, a álgebra vetorial e o catálogo das dezoito suítes experimentais
+estão descritos em [simulations/README.md](simulations/README.md). A suíte de
+testes unitários, adversariais e de fuzzing em Zig 0.17.1, acompanhada do fluxo
+de cobertura com kcov, é detalhada em [tests/README.md](tests/README.md). A
+camada de terminal em OpenTUI (com o plugin dinâmico carregado via `dlopen` e o
+fallback automático para a barra de progresso em [src/pbar.c](src/pbar.c)) está
+documentada em [tui/README.md](tui/README.md), enquanto o visualizador
+interativo em 60fps conectado ao kernel C23 via `bun:ffi` e a apresentação
+animada de 14 slides (25 _beats_) com _handoff_ ao vivo possuem guias próprios
+em [tui/demo/README.md](tui/demo/README.md) e
+[tui/presentation/README.md](tui/presentation/README.md). Por fim, o pipeline
+reproduzível do manuscrito SBC em LuaLaTeX e PGFPlots, com a instalação do
+lexer Pygments para o `minted` e o funcionamento de
+[report/macros.awk](report/macros.awk) sobre os CSVs, é explicado em
+[report/README.md](report/README.md).
+
+## Ferramentas de Build, Qualidade, Documentação e Contêineres
+
+[![GNU Make](https://img.shields.io/badge/GNU_Make-4.4.1-a42e2b.svg?logo=gnu)](https://www.gnu.org/software/make/)
+[![ccache](https://img.shields.io/badge/ccache-4.14.3-2ea44f.svg)](https://ccache.dev/)
+[![LLVM PGO](https://img.shields.io/badge/LLVM_PGO-llvm--profdata-262d3a.svg?logo=llvm)](https://clang.llvm.org/docs/UsersManual.html#profile-guided-optimization)
+[![kcov](https://img.shields.io/badge/kcov-v43-2ea44f.svg)](https://simonkagstrom.github.io/kcov/)
+[![Doxygen](https://img.shields.io/badge/Doxygen-1.18.0-2c4aa8.svg?logo=doxygen)](https://www.doxygen.nl/)
+[![clang-format](https://img.shields.io/badge/clang--format-Linux_Kernel_Style-262d3a.svg?logo=llvm)](https://clang.llvm.org/docs/ClangFormat.html)
+[![EditorConfig](https://img.shields.io/badge/EditorCondig-.editorconfig-fefefe.svg?logo=editorconfig)](https://editorconfig.org/)
+[![Podman](https://img.shields.io/badge/Podman-Arch_Linux-892ca0.svg?logo=podman)](https://podman.io/)
+[![Git](https://img.shields.io/badge/Git-VCS-f05032.svg?logo=git)](https://git-scm.com/)
+
+Além das cadeias específicas de cada diretório, a raiz do repositório integra
+ferramentas transversais de engenharia de software e reprodutibilidade. O
+[Makefile](Makefile) orquestra a compilação com Clang, Full LTO e o vinculador
+LLD, detecta automaticamente o ccache para acelerar recompilações incrementais e
+gera a base de compilação para ferramentas de análise estática por meio de
+`make compiledb`. Para otimização guiada por perfil, o alvo `make pgo` compila o
+binário instrumentado, treina sobre as suítes exploratórias em
+[simulations/README.md](simulations/README.md), consolida os perfis com
+`llvm-profdata` e reconstrói o executável principal usando o perfil coletado. A
+auditoria de cobertura de código (`make cov` ou `make coverage`) combina o kcov
+e a instrumentação Clang/LLVM tanto sobre a bateria de testes quanto sobre todas
+as simulações.
+
+No âmbito de documentação, estilo e isolamento de ambiente, o arquivo
+[Doxyfile](Doxyfile) configura o Doxygen em português para gerar a referência
+HTML navegável do código C23 via `doxygen` ou `mise run docs`. A formatação
+uniforme segue o estilo do kernel Linux (tabulações de 8 colunas e limite de 100
+caracteres), aplicado com `make fmt` ou `mise run fmt` sobre
+[.clang-format](.clang-format) e [.editorconfig](.editorconfig). Por último, o
+[Containerfile](Containerfile) define uma imagem enxuta baseada em Arch Linux
+com apenas mise e Git, o que viabiliza a reprodução integral do projeto em
+ambiente isolado via Docker ou Podman.
 
 ## Gerenciamento de Dependências com `mise-en-place`
+
+[![mise-en-place](https://img.shields.io/badge/mise--en--place-Toolchain-7c3aed.svg)](https://mise.jdx.dev/)
 
 O `Makefile` na raiz do repositório cobre a compilação dos alvos em C e a
 geração do artigo em PDF, mas pressupõe que todas as ferramentas necessárias
