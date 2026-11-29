@@ -37,7 +37,7 @@ DEPS := $(patsubst $(OBJ_DIR)/%.o,$(DEP_DIR)/%.d,$(OBJS))
 
 JSON_FRAGMENTS := $(patsubst $(OBJ_DIR)/%.o,$(BUILD_DIR)/%.json,$(OBJS))
 
-.PHONY: all help clean distclean format compiledb pgo test cov coverage tui report
+.PHONY: all help clean distclean format compiledb pgo test cov coverage tui demo report
 
 all: $(TARGET)
 
@@ -53,6 +53,9 @@ help:
 	@echo "                  This is the default target if none is specified."
 	@echo "  tui           Build the optional OpenTUI plugin at ‘$(BUILD_DIR)/libqs_tui.so’."
 	@echo "                  Requires ‘bun’ and ‘zig’."
+	@echo "  demo          Build the C bridge and launch the interactive 60fps OpenTUI"
+	@echo "                  Quicksort visualizer (optional: ‘SIM=<file.qs>’)."
+	@echo "                  Requires ‘bun’."
 	@echo "  test          Run the Zig unit and fuzz test suite in ‘tests/’."
 	@echo "                  Requires ‘zig’."
 	@echo "  cov, coverage Run code coverage over the unit tests and all simulations in"
@@ -77,6 +80,8 @@ help:
 	@echo "  LDFLAGS       Extra linker flags appended to the default linker flags."
 	@echo "  TARGET        Output binary path. Defaults to ‘quicksort’."
 	@echo "  BUILD_DIR     Directory where build artifacts are stored. Defaults to ‘build’."
+	@echo "  SIM           Optional ‘.qs’ file passed to ‘make demo’."
+	@echo "  DEMO_ARGS     Optional extra flags passed to ‘make demo’ (e.g. ‘--single’)."
 
 $(TARGET): $(GEN_H) $(OBJS)
 	$(CC) $(CFLAGS) $(OBJS) -o $@ $(LDFLAGS)
@@ -101,6 +106,17 @@ $(BUILD_DIR)/libqs_tui.so: | $(BUILD_DIR)
 	cp -f tui/zig-out/lib/libqs_tui.so $@
 
 tui: $(BUILD_DIR)/libqs_tui.so
+
+DEMO_BRIDGE_OBJS := $(OBJ_DIR)/parser.o $(OBJ_DIR)/parser.lex.o $(OBJ_DIR)/parser.tab.o \
+                    $(OBJ_DIR)/vec.o $(OBJ_DIR)/quicksort_kernel.o $(OBJ_DIR)/jit.o \
+                    $(OBJ_DIR)/threadpool.o
+
+$(BUILD_DIR)/libqs_demo_bridge.so: tui/demo/bridge.c $(GEN_H) $(DEMO_BRIDGE_OBJS) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -shared tui/demo/bridge.c $(DEMO_BRIDGE_OBJS) -o $@ -lm -ldl -lpthread
+
+demo: $(BUILD_DIR)/libqs_demo_bridge.so
+	@if [ ! -d tui/node_modules/@opentui/core ]; then cd tui && bun install; fi
+	bun tui/demo/index.ts $(DEMO_ARGS) $(SIM)
 
 test: $(GEN_H) $(GEN_C)
 	zig build --build-file tests/build.zig test --summary all
