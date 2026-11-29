@@ -37,7 +37,7 @@ DEPS := $(patsubst $(OBJ_DIR)/%.o,$(DEP_DIR)/%.d,$(OBJS))
 
 JSON_FRAGMENTS := $(patsubst $(OBJ_DIR)/%.o,$(BUILD_DIR)/%.json,$(OBJS))
 
-.PHONY: all help clean distclean format compiledb pgo test cov coverage tui demo report
+.PHONY: all help clean distclean format compiledb pgo test cov coverage tui demo present presentation report
 
 all: $(TARGET)
 
@@ -55,6 +55,9 @@ help:
 	@echo "                  Requires ‘bun’ and ‘zig’."
 	@echo "  demo          Build the C bridge and launch the interactive 60fps OpenTUI"
 	@echo "                  Quicksort visualizer (optional: ‘SIM=<file.qs>’)."
+	@echo "                  Requires ‘bun’."
+	@echo "  present       Launch the animated 60fps OpenTUI presentation (pt-BR) with"
+	@echo "                  embedded live demo handoff (optional: ‘SLIDE=<1..14>’)."
 	@echo "                  Requires ‘bun’."
 	@echo "  test          Run the Zig unit and fuzz test suite in ‘tests/’."
 	@echo "                  Requires ‘zig’."
@@ -117,6 +120,10 @@ $(BUILD_DIR)/libqs_demo_bridge.so: tui/demo/bridge.c $(GEN_H) $(DEMO_BRIDGE_OBJS
 demo: $(BUILD_DIR)/libqs_demo_bridge.so
 	@if [ ! -d tui/node_modules/@opentui/core ]; then cd tui && bun install; fi
 	bun tui/demo/index.ts $(DEMO_ARGS) $(SIM)
+
+present presentation: $(BUILD_DIR)/libqs_demo_bridge.so
+	@if [ ! -d tui/node_modules/@opentui/core ]; then cd tui && bun install; fi
+	bun tui/presentation/index.ts $(if $(SLIDE),--slide $(SLIDE)) $(PRESENT_ARGS)
 
 test: $(GEN_H) $(GEN_C)
 	zig build --build-file tests/build.zig test --summary all
