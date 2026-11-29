@@ -26,11 +26,28 @@ const Color = struct {
 };
 
 const THROBBER_FRAMES = [_][]const u8{
-    "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
+    "⠋",
+    "⠙",
+    "⠹",
+    "⠸",
+    "⠼",
+    "⠴",
+    "⠦",
+    "⠧",
+    "⠇",
+    "⠏",
 };
 
 const BLOCK_EIGHTHS = [_][]const u8{
-    " ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█",
+    " ",
+    "▏",
+    "▎",
+    "▍",
+    "▌",
+    "▋",
+    "▊",
+    "▉",
+    "█",
 };
 
 pub const QsUiTelemetry = extern struct {
@@ -360,7 +377,7 @@ pub const QsTuiContext = struct {
             self.renderProgressBar(&lbw, overall_pct, bar_w, Color.blue);
             lbw.print("] \x1b[1;38;2;{d};{d};{d}m{d: >5.1}%\x1b[0m ({d}/{d})", .{
                 Color.text_bright.r, Color.text_bright.g, Color.text_bright.b,
-                overall_pct,         cur_step,                 tot_steps,
+                overall_pct,         cur_step,            tot_steps,
             });
             self.renderContentLine(&bw, lbw.getWritten(), inner_w);
         }
@@ -377,8 +394,8 @@ pub const QsTuiContext = struct {
             lbw.print("\x1b[1;38;2;{d};{d};{d}mRepetition\x1b[0m[", .{ Color.teal.r, Color.teal.g, Color.teal.b });
             self.renderProgressBar(&lbw, rep_pct, bar_w, Color.teal);
             lbw.print("] \x1b[1;38;2;{d};{d};{d}m{d: >5.1}%\x1b[0m (rep {d}/{d}, n={d})", .{
-                Color.text_bright.r,   Color.text_bright.g,   Color.text_bright.b,
-                rep_pct,               cur_rep,               tot_reps,
+                Color.text_bright.r,    Color.text_bright.g, Color.text_bright.b,
+                rep_pct,                cur_rep,             tot_reps,
                 self.latest.array_size,
             });
             self.renderContentLine(&bw, lbw.getWritten(), inner_w);
@@ -423,16 +440,16 @@ pub const QsTuiContext = struct {
             var lbw = BufferWriter{ .buf = &line_buf };
             lbw.writeAll(" ");
             lbw.print("\x1b[38;2;{d};{d};{d}mWorkers:\x1b[0m \x1b[1;38;2;{d};{d};{d}m{d} threads\x1b[0m  ", .{
-                Color.text_dim.r, Color.text_dim.g, Color.text_dim.b,
-                Color.mauve.r,    Color.mauve.g,    Color.mauve.b,
+                Color.text_dim.r,                                                      Color.text_dim.g, Color.text_dim.b,
+                Color.mauve.r,                                                         Color.mauve.g,    Color.mauve.b,
                 if (self.latest.active_threads > 0) self.latest.active_threads else 1,
             });
             lbw.print("\x1b[38;2;{d};{d};{d}mPin CPU:\x1b[0m \x1b[1m{d}\x1b[0m  ", .{
-                Color.text_dim.r, Color.text_dim.g, Color.text_dim.b,
+                Color.text_dim.r,       Color.text_dim.g, Color.text_dim.b,
                 self.latest.pinned_cpu,
             });
             lbw.print("\x1b[38;2;{d};{d};{d}mL1d Miss:\x1b[0m \x1b[1m{d}\x1b[0m", .{
-                Color.text_dim.r, Color.text_dim.g, Color.text_dim.b,
+                Color.text_dim.r,       Color.text_dim.g, Color.text_dim.b,
                 self.latest.l1d_misses,
             });
             self.renderContentLine(&bw, lbw.getWritten(), inner_w);

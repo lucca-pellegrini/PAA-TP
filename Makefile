@@ -1,28 +1,35 @@
-CC := clang
+CC     := clang
 RAW_CC := $(CC)
-LEX := flex
-YACC := bison
+LEX    := flex
+YACC   := bison
+AR     ?= $(if $(shell llvm-ar --version >/dev/null 2>&1 && echo ok),llvm-ar,ar)
+OPT    ?= -O3
+LTO    ?= -flto=full
 
 # Disable built-in yacc/lex -> .c rules so Make never clobbers src/parser.c
 %.c: %.y
 %.c: %.l
 
-override CFLAGS += -std=c23 -Wall -Wextra -Wpedantic -O3 -D_GNU_SOURCE -fPIC
-override CPPFLAGS += -Iinclude -Ibuild/gen -DQS_SOURCE_ROOT=\"$(CURDIR)\"
-override LDFLAGS += -flto=full -lm -ldl -lpthread -rdynamic
+ifeq ($(shell ld.lld --version >/dev/null 2>&1 && echo ok),ok)
+        LD_USE_LLD := -fuse-ld=lld
+endif
 
-ifneq ($(shell command -v ccache 2>/dev/null),)
+override CFLAGS   += -std=c23 -Wall -Wextra -Wpedantic $(OPT) $(LTO) -D_GNU_SOURCE -fPIC
+override CPPFLAGS += -Iinclude -I$(GEN_DIR) -DQS_SOURCE_ROOT=\"$(CURDIR)\"
+override LDFLAGS  += $(LD_USE_LLD) $(LTO) -lm -ldl -lpthread -rdynamic
+
+ifeq ($(shell ccache --version >/dev/null 2>&1 && echo ok),ok)
         CC := ccache $(CC)
 endif
 
-TARGET := quicksort
+TARGET    := quicksort
 BUILD_DIR := build
-OBJ_DIR := $(BUILD_DIR)/obj
-DEP_DIR := $(BUILD_DIR)/dep
-GEN_DIR := $(BUILD_DIR)/gen
-JIT_DIR := $(BUILD_DIR)/jit
+OBJ_DIR   := $(BUILD_DIR)/obj
+DEP_DIR   := $(BUILD_DIR)/dep
+GEN_DIR   := $(BUILD_DIR)/gen
+JIT_DIR   := $(BUILD_DIR)/jit
 
-LEX_SRC := $(wildcard src/*.l)
+LEX_SRC  := $(wildcard src/*.l)
 YACC_SRC := $(wildcard src/*.y)
 
 GEN_C := $(patsubst src/%.l,$(GEN_DIR)/%.lex.c,$(LEX_SRC)) \
@@ -36,8 +43,10 @@ OBJS := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS)) \
 DEPS := $(patsubst $(OBJ_DIR)/%.o,$(DEP_DIR)/%.d,$(OBJS))
 
 JSON_FRAGMENTS := $(patsubst $(OBJ_DIR)/%.o,$(BUILD_DIR)/%.json,$(OBJS))
+LIB_OBJS       := $(filter-out $(OBJ_DIR)/main.o,$(OBJS))
 
-.PHONY: all help clean distclean format compiledb pgo test cov coverage tui demo present presentation report
+.PHONY: all help clean distclean fmt compiledb gen test tui demo present \
+	presentation report demo-bridge report-data
 
 all: $(TARGET)
 
@@ -69,11 +78,11 @@ help:
 	@echo "  report        Run the canonical report suites and compile ‘report/main.tex’"
 	@echo "                  via ‘latexmk -pdflua’."
 	@echo "  compiledb     Generate ‘compile_commands.json’ using ‘clang -MJ’."
-	@echo "  format        Format all C sources and headers with ‘clang-format’."
-	@echo "  clean         Remove ‘$(BUILD_DIR)/’, ‘./$(TARGET)’, ‘compile_commands.json’,"
-	@echo "                  and PGO profile data."
-	@echo "  distclean     Remove everything generated, including Zig caches, ‘report/data/’,"
-	@echo "                  and LaTeX outputs (keeps ‘tui/node_modules’ and ‘report/.venv’)."
+	@echo "  fmt           Format all C sources and headers with ‘clang-format’."
+	@echo "  clean         Remove ‘$(BUILD_DIR)/’, ‘./$(TARGET)’, and PGO profile data."
+	@echo "  distclean     Remove everything generated, including ‘compile_commands.json’,"
+	@echo "                  Zig caches, ‘report/data/’, and LaTeX outputs"
+	@echo "                  (keeps ‘tui/node_modules’ and ‘report/.venv’)."
 	@echo
 	@echo "Options:"
 	@echo "  CC            C compiler to use. Defaults to ‘clang’ (uses ‘ccache’ if found)."
@@ -87,7 +96,11 @@ help:
 	@echo "  DEMO_ARGS     Optional extra flags passed to ‘make demo’ (e.g. ‘--single’)."
 
 $(TARGET): $(GEN_H) $(OBJS)
-	$(CC) $(CFLAGS) $(OBJS) -o $@ $(LDFLAGS)
+	$(CC) $(OPT) $(OBJS) -o $@ $(LDFLAGS)
+
+$(BUILD_DIR)/libqs.a: $(GEN_H) $(LIB_OBJS) | $(BUILD_DIR)
+	rm -f $@
+	$(AR) rcs $@ $(LIB_OBJS)
 
 $(GEN_DIR)/%.tab.c $(GEN_DIR)/%.tab.h: src/%.y | $(GEN_DIR)
 	$(YACC) -d -o $(GEN_DIR)/$*.tab.c $<
@@ -108,6 +121,8 @@ $(BUILD_DIR)/libqs_tui.so: | $(BUILD_DIR)
 	cd tui && bun install && zig build -Drelease
 	cp -f tui/zig-out/lib/libqs_tui.so $@
 
+gen: $(GEN_H) $(GEN_C)
+
 tui: $(BUILD_DIR)/libqs_tui.so
 
 DEMO_BRIDGE_OBJS := $(OBJ_DIR)/parser.o $(OBJ_DIR)/parser.lex.o $(OBJ_DIR)/parser.tab.o \
@@ -115,9 +130,11 @@ DEMO_BRIDGE_OBJS := $(OBJ_DIR)/parser.o $(OBJ_DIR)/parser.lex.o $(OBJ_DIR)/parse
                     $(OBJ_DIR)/threadpool.o
 
 $(BUILD_DIR)/libqs_demo_bridge.so: tui/demo/bridge.c $(GEN_H) $(DEMO_BRIDGE_OBJS) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -shared tui/demo/bridge.c $(DEMO_BRIDGE_OBJS) -o $@ -lm -ldl -lpthread
+	$(CC) $(CPPFLAGS) $(CFLAGS) -shared tui/demo/bridge.c $(DEMO_BRIDGE_OBJS) -o $@ $(LD_USE_LLD) $(LTO) -lm -ldl -lpthread
 
-demo: $(BUILD_DIR)/libqs_demo_bridge.so
+demo-bridge: $(BUILD_DIR)/libqs_demo_bridge.so
+
+demo: demo-bridge
 	@if [ ! -d tui/node_modules/@opentui/core ]; then cd tui && bun install; fi
 	bun tui/demo/index.ts $(DEMO_ARGS) $(SIM)
 
@@ -127,29 +144,6 @@ present presentation: $(BUILD_DIR)/libqs_demo_bridge.so
 
 test: $(GEN_H) $(GEN_C)
 	zig build --build-file tests/build.zig test --summary all
-
-COV_DIR := $(BUILD_DIR)/coverage
-COV_SIM_DIR := $(BUILD_DIR)/cov-sim
-KCOV_FLAGS := --include-path=$(CURDIR)/src,$(CURDIR)/include \
-	--exclude-pattern=.zig,parser.y,parser.l,.tab.,.lex.
-COV_SIMS := $(sort $(wildcard simulations/*.qs))
-COV_SIM_OUT := $(patsubst simulations/%.qs,$(COV_DIR)/sim-%,$(COV_SIMS))
-
-# Simulations run from a sandbox cwd so their output_csv files never overwrite report/data.
-cov coverage: $(GEN_H) $(GEN_C)
-	zig build --build-file tests/build.zig test-exe
-	rm -rf $(COV_DIR)
-	mkdir -p $(COV_DIR)/sandbox
-	__QS_PARSER_SHUT_UP=1 __QS_UI_SHUT_UP=1 kcov $(KCOV_FLAGS) \
-		$(COV_DIR)/tests ./tests/zig-out/bin/test_runner
-	$(MAKE) BUILD_DIR=$(COV_SIM_DIR) TARGET=$(COV_SIM_DIR)/quicksort CFLAGS=-g
-	@for sim in $(COV_SIMS); do \
-		n=$$(basename $$sim .qs); \
-		(cd $(COV_DIR)/sandbox && __QS_PARSER_SHUT_UP=1 __QS_UI_SHUT_UP=1 kcov $(KCOV_FLAGS) \
-			$(CURDIR)/$(COV_DIR)/sim-$$n $(CURDIR)/$(COV_SIM_DIR)/quicksort --no-tui $(CURDIR)/$$sim >/dev/null) || exit 1; \
-	done
-	kcov --merge $(COV_DIR)/simulator $(COV_SIM_OUT)
-	kcov --merge $(COV_DIR)/merged $(COV_DIR)/tests $(COV_DIR)/simulator
 
 compiledb: $(GEN_H) $(GEN_C) | $(BUILD_DIR)
 	@rm -f $(BUILD_DIR)/*.json
@@ -162,21 +156,6 @@ $(BUILD_DIR)/%.json: src/%.c $(GEN_H) | $(BUILD_DIR)
 
 $(BUILD_DIR)/%.json: $(GEN_DIR)/%.c $(GEN_H) | $(BUILD_DIR)
 	$(RAW_CC) $(CPPFLAGS) $(CFLAGS) -Wno-unused-function -Wno-sign-compare -Wno-unused-parameter -Wno-unused-but-set-variable -MJ $@ -c $< -o /dev/null
-
-pgo:
-	$(MAKE) clean
-	$(MAKE) CFLAGS="-fprofile-generate" LDFLAGS="-fprofile-generate"
-	mkdir -p $(BUILD_DIR)/pgo-sandbox
-	rm -f pgo-train.log
-	@for sim in simulations/0*.qs simulations/1*.qs; do \
-		[ -f "$$sim" ] && (cd $(BUILD_DIR)/pgo-sandbox && LLVM_PROFILE_FILE="$(CURDIR)/pgo_%p.profraw" __QS_UI_SHUT_UP=1 $(CURDIR)/$(TARGET) --no-tui "$(CURDIR)/$$sim" >/dev/null 2>>$(CURDIR)/pgo-train.log) || true; \
-	done
-	@echo "PGO training stderr: pgo-train.log ($$(grep -c 'warning:' pgo-train.log || true) warnings)"
-	llvm-profdata merge -output=default.profdata pgo_*.profraw
-	rm -f pgo_*.profraw
-	$(MAKE) clean-KeepProf
-	$(MAKE) CFLAGS="-fprofile-use=default.profdata" LDFLAGS="-fprofile-use=default.profdata"
-	rm -f default.profdata
 
 STAMP_DIR := $(BUILD_DIR)/stamps
 CANONICAL_SIMS := calibration_m tp_official extensions_pdq jit_assembly
@@ -205,23 +184,28 @@ report/data/kernel_unroll4.s: ./src/quicksort_kernel.c include/quicksort.h | rep
 report/data/values.tex: $(REPORT_CSVS) report/macros.awk | report/data
 	awk -f report/macros.awk $(REPORT_CSVS) > $@
 
-report: $(TARGET) $(SIM_STAMPS) $(REPORT_CSVS) report/data/host_info.tex report/data/kernel_scalar.s report/data/kernel_unroll4.s report/data/values.tex
+report-data: $(TARGET) $(SIM_STAMPS) $(REPORT_CSVS) \
+	report/data/host_info.tex report/data/kernel_scalar.s \
+	report/data/kernel_unroll4.s report/data/values.tex
+
+report: report-data
 	cd report && PATH=$(CURDIR)/report/.venv/bin:$$PATH latexmk -pdflua -quiet -interaction=nonstopmode -shell-escape main.tex
 
 clean-KeepProf:
 	rm -rf $(BUILD_DIR) $(TARGET)
 
 clean: clean-KeepProf
-	rm -f compile_commands.json default.profdata default.profraw
+	rm -f default.profdata default.profraw
 
-# Everything generated (build, Zig caches, campaign data, LaTeX output); keeps tui/node_modules and report/.venv
+# Everything generated (build, compile_commands.json, Zig caches, campaign data, LaTeX output); keeps tui/node_modules and report/.venv
 distclean: clean
+	rm -f compile_commands.json
 	rm -rf tests/.zig-cache tests/zig-out tui/.zig-cache tui/zig-out
 	rm -rf report/data
 	cd report && latexmk -quiet -C main.tex >/dev/null 2>&1 || true
 	rm -f report/main.aux report/main.bbl report/main.blg report/main.fdb_latexmk report/main.fls report/main.out report/main.log report/main.pdf
 
-format:
+fmt:
 	find src include -type f \( -name '*.c' -o -name '*.h' \) -exec clang-format -i {} +
 
 -include $(DEPS)

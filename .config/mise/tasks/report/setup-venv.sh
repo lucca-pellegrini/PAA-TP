@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+#MISE description = "Set up Python virtual environment in report/.venv and install requirements via uv"
+#MISE tools       = { "conda:bash" = "5.3.0", "uv" = "0.11.6" }
+
+if [ ! -d report/.venv ]; then
+	uv venv --python 3.14.3 report/.venv
+fi
+
+uv pip install -r report/requirements.txt --python report/.venv

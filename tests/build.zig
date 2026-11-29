@@ -23,6 +23,8 @@ const c_flags: []const []const u8 = &.{
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const cov_lib = b.option([]const u8, "cov-lib", "Pre-instrumented libqs.a built with Clang coverage");
+    const profile_rt = b.option([]const u8, "profile-rt", "Path to libclang_rt.profile*.a for Clang coverage");
 
     const test_mod = b.createModule(.{
         .root_source_file = b.path("tests.zig"),
@@ -31,31 +33,39 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
-    // Flex/Bison generation mirrors the root Makefile (src/parser.{l,y}).
-    const bison = b.addSystemCommand(&.{ "bison", "-d" });
-    const parser_tab_h = bison.addPrefixedOutputFileArg("--defines=", "parser.tab.h");
-    bison.addArg("-o");
-    const parser_tab_c = bison.addOutputFileArg("parser.tab.c");
-    bison.addFileArg(b.path("../src/parser.y"));
-
-    const flex = b.addSystemCommand(&.{"flex"});
-    const parser_lex_h = flex.addPrefixedOutputFileArg("--header-file=", "parser.lex.h");
-    flex.addArg("-o");
-    const parser_lex_c = flex.addOutputFileArg("parser.lex.c");
-    flex.addFileArg(b.path("../src/parser.l"));
-
-    test_mod.addIncludePath(.{ .cwd_relative = "include" });
-    test_mod.addIncludePath(parser_tab_h.dirname());
-    test_mod.addIncludePath(parser_lex_h.dirname());
     test_mod.linkSystemLibrary("dl", .{});
     test_mod.linkSystemLibrary("m", .{});
-    test_mod.addCSourceFiles(.{
-        .root = .{ .cwd_relative = "." },
-        .files = c_lib_sources,
-        .flags = c_flags,
-    });
-    test_mod.addCSourceFile(.{ .file = parser_tab_c, .flags = c_flags });
-    test_mod.addCSourceFile(.{ .file = parser_lex_c, .flags = c_flags });
+
+    if (cov_lib) |lib_path| {
+        test_mod.addObjectFile(.{ .cwd_relative = lib_path });
+        if (profile_rt) |rt_path| {
+            test_mod.addObjectFile(.{ .cwd_relative = rt_path });
+        }
+    } else {
+        // Flex/Bison generation mirrors the root Makefile (src/parser.{l,y}).
+        const bison = b.addSystemCommand(&.{ "bison", "-d" });
+        const parser_tab_h = bison.addPrefixedOutputFileArg("--defines=", "parser.tab.h");
+        bison.addArg("-o");
+        const parser_tab_c = bison.addOutputFileArg("parser.tab.c");
+        bison.addFileArg(b.path("../src/parser.y"));
+
+        const flex = b.addSystemCommand(&.{"flex"});
+        const parser_lex_h = flex.addPrefixedOutputFileArg("--header-file=", "parser.lex.h");
+        flex.addArg("-o");
+        const parser_lex_c = flex.addOutputFileArg("parser.lex.c");
+        flex.addFileArg(b.path("../src/parser.l"));
+
+        test_mod.addIncludePath(.{ .cwd_relative = "include" });
+        test_mod.addIncludePath(parser_tab_h.dirname());
+        test_mod.addIncludePath(parser_lex_h.dirname());
+        test_mod.addCSourceFiles(.{
+            .root = .{ .cwd_relative = "." },
+            .files = c_lib_sources,
+            .flags = c_flags,
+        });
+        test_mod.addCSourceFile(.{ .file = parser_tab_c, .flags = c_flags });
+        test_mod.addCSourceFile(.{ .file = parser_lex_c, .flags = c_flags });
+    }
 
     const tests = b.addTest(.{
         .root_module = test_mod,
@@ -65,12 +75,15 @@ pub fn build(b: *std.Build) void {
         },
     });
     tests.rdynamic = true;
+    if (cov_lib != null) {
+        tests.forceUndefinedSymbol("__llvm_profile_runtime");
+    }
 
-    // Installed test binary consumed by `make cov` (kcov).
+    // Installed test binary consumed by coverage (`mise run cov` / `make cov`).
     const install_tests = b.addInstallArtifact(tests, .{
         .dest_sub_path = "test_runner",
     });
-    const test_exe_step = b.step("test-exe", "Build the test binary for kcov");
+    const test_exe_step = b.step("test-exe", "Build the test binary for coverage");
     test_exe_step.dependOn(&install_tests.step);
 
     const run_tests = b.addRunArtifact(tests);

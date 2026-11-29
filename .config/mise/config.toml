@@ -1,78 +1,69 @@
-[tools]
-zig = "0.17.1"
-bun = "1.4.4"
-tinytex = "2026.04"
-perl = "5.42.2"
-uv = "0.11.6"
+[tasks."build:gen"]
+description = "Generate Flex/Bison C sources and headers in build/gen/"
+tools = { "conda:make" = "4.4.1", "conda:flex" = "2.6.4", "conda:bison" = "3.8.2" }
+run = "make gen"
 
-[tasks.setup-tex]
-description = "Survey report/*.tex and report/*.sty for missing packages and install them via tlmgr"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
+[tasks.build]
+description = "Build the C23 benchmark binary (./quicksort)"
+depends = ["build:gen"]
+tools = { "conda:make" = "4.4.1", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3", "conda:lld" = "23.1.5", "conda:llvm" = "23.1.5" }
+run = "make all"
 
-pkgs=()
-for sty in $(grep -rhE '\\\\(usepackage|RequirePackage)(\\[[^]]*\\])?\\{[^}]+\\}' report/ 2>/dev/null | sed -E 's/.*\\{([^}]+)\\}.*/\\1/' | tr ',' '\\n' | tr -d ' ' | sort -u); do
-  [[ "$sty" == "sbc-template" ]] && continue
-  if ! kpsewhich "${sty}.sty" >/dev/null 2>&1; then
-    echo "Missing ${sty}.sty, searching tlmgr..."
-    found=$(tlmgr search --global --file "/${sty}.sty" | awk '/^[^ \t].*:$/{gsub(":", "", $1); print $1}' | head -n 1)
-    if [[ -n "$found" ]]; then
-      pkgs+=("$found")
-    else
-      pkgs+=("$sty")
-    fi
-  fi
-done
+[tasks."build:demo-bridge"]
+description = "Build C shared library build/libqs_demo_bridge.so for OpenTUI"
+depends = ["build:gen"]
+tools = { "conda:make" = "4.4.1", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3", "conda:lld" = "23.1.5", "conda:llvm" = "23.1.5" }
+run = "make demo-bridge"
 
-for extra in babel-portuges hyphen-portuguese pgfplots siunitx booktabs newtx microtype cleveref embedfile latexmk minted tex-gyre tex-gyre-math; do
-  if ! tlmgr info --only-installed "$extra" 2>/dev/null | grep -q "installed: Yes"; then
-    pkgs+=("$extra")
-  fi
-done
+[tasks."report:data"]
+description = "Run canonical report benchmarks, sysinfo, assembly dumps, and macros.awk"
+depends = ["build"]
+tools = { "conda:make" = "4.4.1", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3", "conda:lld" = "23.1.5", "conda:awk" = "20261106" }
+run = "make report-data"
 
-if [[ -n "${pkgs[*]:-}" ]]; then
-  mapfile -t unique_pkgs < <(printf "%s\\n" "${pkgs[@]}" | sort -u)
-  echo "Installing TeX packages: ${unique_pkgs[*]}"
-  tlmgr install "${unique_pkgs[@]}"
-  fmtutil-user --all >/dev/null 2>&1 || true
-else
-  echo "All required TeX packages are already installed."
-fi
-"""
+[tasks.compiledb]
+description = "Generate compile_commands.json via clang -MJ"
+depends = ["build:gen"]
+tools = { "conda:make" = "4.4.1", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3" }
+run = "make compiledb"
 
-[tasks.setup-tui]
-description = "Install @opentui/core in tui/ via Bun and build build/libqs_tui.so via Zig"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-mkdir -p build
-cd tui
-bun install
-zig build -Drelease
-cp -f zig-out/lib/libqs_tui.so ../build/libqs_tui.so
-"""
-
-[tasks.setup-report-venv]
-description = "Set up Python virtual environment in report/.venv and install requirements via uv"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-if [ ! -d report/.venv ]; then
-  uv venv --python 3.14.3 report/.venv
-fi
-uv pip install -r report/requirements.txt --python report/.venv
-"""
+[tasks.fmt]
+description = "Format all C sources and headers with clang-format"
+tools = { "conda:make" = "4.4.1", "conda:clang-tools" = "23.1.5", "conda:ccache" = "4.14.3" }
+run = "make fmt"
 
 [tasks.clean]
+description = "Remove build/, ./quicksort, and PGO profile data"
+tools = { "conda:make" = "4.4.1" }
+run = "make clean"
+
+[tasks.distclean]
 description = "Remove generated build, Zig caches, campaign data and LaTeX output (keeps tui/node_modules and report/.venv)"
+tools = { "conda:make" = "4.4.1" }
 run = "make distclean"
+
+[tasks.docs]
+description = "Generate Doxygen documentation"
+tools = { "conda:doxygen" = "1.18.0" }
+raw_args = true
+run = "doxygen"
+
+[tasks.demo]
+description = "Launch the interactive 60fps OpenTUI Quicksort visualizer"
+depends = ["build:demo-bridge", "tui:install"]
+tools = { "bun" = "1.4.4" }
+raw_args = true
+run = "bun tui/demo/index.ts"
+
+[tasks.present]
+description = "Launch the animated 60fps OpenTUI presentation (pt-BR)"
+alias = "presentation"
+depends = ["build:demo-bridge", "tui:install"]
+tools = { "bun" = "1.4.4" }
+raw_args = true
+run = "bun tui/presentation/index.ts"
 
 [tasks.test]
 description = "Run the Zig unit and fuzz test suite in tests/"
-run = "make test"
-
-[tasks.report]
-description = "Run canonical report benchmarks and build report/main.pdf via latexmk"
-depends = ["setup-tex", "setup-report-venv"]
-run = "make report"
+tools = { "zig" = "0.17.1", "conda:flex" = "2.6.4", "conda:bison" = "3.8.2", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3", "conda:lld" = "23.1.5" }
+run = "zig build --build-file tests/build.zig test --summary all"

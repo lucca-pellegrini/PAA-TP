@@ -1,5 +1,12 @@
 # Trabalho Prático de PAA: Estudo Comparativo de Versões do Quicksort
 
+[![Implementado em C23](https://img.shields.io/badge/C-23-a8b9cc.svg?logo=c)](https://en.cppreference.com/c/23)
+[![Compilado e instrumentado com LLVM, Clang, LLD, e LLVM-AR](https://img.shields.io/badge/LLVM-23.1.5-262d3a.svg?logo=llvm)](https://llvm.org/)
+[![Instrumentação com APIs POSIX e Linux](https://img.shields.io/badge/Linux-6.18.65-fcc624.svg?logo=linux)](https://www.kernel.org/)
+[![Relatório escrito em LaTeX, compilado com TinyTeX, baseado em TeX Live 2026](https://img.shields.io/badge/TinyTeX-2026.04-008080.svg?logo=latex)](https://www.latex-project.org/)
+[![Formatação de listagens de código em Python via Pygments](https://img.shields.io/badge/Python-3.14.4-3776ab.svg?logo=python)](https://www.python.org/)
+[![Gerenciamento de dependências via uv](https://img.shields.io/badge/uv-0.11.6-de5fe9.svg?logo=uv)](https://docs.astral.sh/uv/)
+
 [![Capa da apresentação do trabalho em OpenTUI](tui/presentation/cover.png)](https://youtu.be/n53kpE2JVlk)
 
 Este repositório reúne o código-fonte em C23, os planos experimentais e o
@@ -83,7 +90,9 @@ código C, bastando criar ou adaptar um arquivo `.qs` em `simulations/` e
 passá-lo como argumento para `./quicksort`. Todos os alvos disponíveis e
 variáveis configuráveis podem ser consultados com `make help`.
 
-## Recursos Adicionais e Extensões
+# Recursos Adicionais e Extensões
+
+## Cargas e métricas
 
 ![Breve demonstração da execução de algumas cargas de Quicksort](tui/demo/demo.gif)
 
@@ -118,3 +127,58 @@ monitoramento em OpenTUI (`make tui`), visualizador interativo em 60fps para
 acompanhar passo a passo ou em corrida qualquer arquivo `.qs` (`make demo`) e
 apresentação animada no terminal acompanhada de roteiro em português (`make
 present` e `tui/presentation/ROTEIRO.md`).
+
+## Gerenciamento de Dependências com `mise-en-place`
+
+O `Makefile` na raiz do repositório cobre a compilação dos alvos em C e a
+geração do artigo em PDF, mas pressupõe que todas as ferramentas necessárias
+(`clang`, `flex`, `bison`, `make`, `latexmk` e demais utilitários) já estejam
+instaladas globalmente no sistema. Para oferecer um ambiente reproduzível sem
+exigir essa configuração manual, o projeto disponibiliza uma configuração
+completa do [mise-en-place](https://mise.jdx.dev/) em `.config/mise/`, que
+orquestra todas as tarefas do repositório — incluindo os próprios alvos do
+`Makefile` (`mise run build`, `mise run report`, `mise run compiledb`,
+`mise run fmt`), além de fluxos com cadeias de ferramentas dedicadas como os
+testes em Zig (`mise run test`), a cobertura de código baseada em fonte via
+Clang/LLVM (`mise run cov`), a compilação com PGO (`mise run pgo`), a geração
+de documentação com Doxygen (`mise run docs`) e a interface/apresentação em
+OpenTUI (`mise run tui`, `mise run demo` e `mise run present`).
+
+Como cada ferramenta é declarada apenas no escopo das tarefas que realmente a
+utilizam, executar o projeto via `mise` é a abordagem recomendada: basta
+consultar os alvos disponíveis com `mise tasks` e invocar a tarefa desejada
+para que apenas as dependências necessárias sejam baixadas e isoladas
+automaticamente. O `Makefile` direto continua mantido em paralelo sobretudo
+para facilitar a avaliação prática, permitindo que o professor ou qualquer
+interessado compile o binário e reproduza os experimentos com as ferramentas já
+instaladas no sistema, sem precisar instalar o `mise` nem recorrer a
+contêineres.
+
+## Possíveis Problemas
+
+Ao utilizar o `Makefile` diretamente em uma máquina que já tenha o `mise`
+instalado e o `ccache` configurado no sistema (em especial em configurações em
+que se adiciona `/usr/lib/ccache/bin` ao `PATH`), a invocação
+de `make` fora do `mise` pode falhar com o seguinte erro:
+
+```
+shim fallback recursion detected for clang: /usr/bin/ccache keeps resolving back through mise
+```
+
+Isso ocorre porque o `mise`, em sua configuração padrão, injeta o diretório de
+_shims_ (`~/.local/share/mise/shims`) à frente de `/usr/bin` no `PATH` do
+shell interativo. Como as ferramentas C deste repositório são declaradas apenas
+no escopo de cada tarefa — e não globalmente em `[tools]` —, o _shim_ de
+`clang` não encontra uma versão ativa quando `make` é executado diretamente e
+tenta delegar ao próximo `clang` disponível no `PATH`. Se esse executável for o
+atalho do `ccache` (como `/usr/lib/ccache/bin/clang`), o próprio `ccache` volta
+a procurar `clang` no `PATH`, atinge novamente o _shim_ do `mise` e fecha um
+ciclo, interrompido pela proteção contra recursão.
+
+A solução recomendada — e a que resolveu o problema de forma definitiva nos
+nossos testes — é desativar a injeção automática de _shims_ pelo
+`mise activate`, executando `mise settings set activate_shims false` e
+reiniciando o shell em seguida (`exec "$SHELL"`). Com essa opção, o `mise`
+continua gerenciando normalmente as ferramentas declaradas em projetos e em
+todas as tarefas via `mise run`, mas deixa de interferir na resolução do
+`clang` e do `ccache` do sistema em chamadas diretas ao `make`.
