@@ -31,9 +31,9 @@ tools = { "conda:make" = "4.4.1", "conda:clang" = "23.1.5", "conda:ccache" = "4.
 run = "make compiledb"
 
 [tasks.fmt]
-description = "Format all C sources and headers with clang-format"
-tools = { "conda:make" = "4.4.1", "conda:clang-tools" = "23.1.5", "conda:ccache" = "4.14.3" }
-run = "make fmt"
+description = "Format all C sources and headers with clang-format, all Zig files, and all files supported by Bun"
+tools = { "conda:make" = "4.4.1", "conda:clang-format" = "23.1.5", "zig" = "0.17.1", "bun" = "1.4.4" }
+run = "make fmt; bun fmt; zig fmt ."
 
 [tasks.clean]
 description = "Remove build/, ./quicksort, and PGO profile data"

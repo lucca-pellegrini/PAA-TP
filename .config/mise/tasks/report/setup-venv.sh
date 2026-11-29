@@ -4,8 +4,8 @@
 #MISE hide        = true
 set -euo pipefail
 
-if [ ! -d report/.venv ]; then
-	uv venv --python 3.14.3 report/.venv
+if [ ! -x report/.venv/bin/python ]; then
+	uv venv --clear --python 3.14.3 report/.venv
 fi
 
 uv pip install -r report/requirements.txt --python report/.venv
