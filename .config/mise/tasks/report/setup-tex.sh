@@ -46,6 +46,7 @@ done
 if [[ -n "${pkgs[*]:-}" ]]; then
 	mapfile -t unique_pkgs < <(printf "%s\n" "${pkgs[@]}" | sort -u)
 	echo "Installing TeX packages: ${unique_pkgs[*]}"
+	tlmgr update --self
 	tlmgr install "${unique_pkgs[@]}"
 	fmtutil-user --all >/dev/null 2>&1 || true
 else
