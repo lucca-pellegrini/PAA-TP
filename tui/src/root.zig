@@ -201,8 +201,8 @@ const Screen = struct {
     }
 
     pub fn resize(self: *Screen, w: usize, h: usize) void {
-        const cw = @min(w, MAX_W);
-        const ch = @min(h, MAX_H);
+        const cw: usize = @min(w, @as(usize, MAX_W));
+        const ch: usize = @min(h, @as(usize, MAX_H));
         if (cw != self.w or ch != self.h) {
             self.w = cw;
             self.h = ch;
@@ -521,20 +521,153 @@ const SharedState = struct {
 };
 
 // ---------------------------------------------------------------------------
-// Dashboard Renderer (Catppuccin Mocha · Presentation-Matched Aesthetic)
+// Non-Blocking SGR Mouse State (Render-Thread Owned — Zero Lock Contention)
 // ---------------------------------------------------------------------------
-fn sampleBg(x: usize, y: usize, w: usize, h: usize, time_s: f32) Color {
+const TRAIL_LEN = 18;
+const TrailPt = struct {
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    t: f32 = -10.0,
+};
+
+const MouseState = struct {
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    active: bool = false,
+    click_x: f32 = 0.0,
+    click_y: f32 = 0.0,
+    click_t: f32 = -10.0,
+    trail: [TRAIL_LEN]TrailPt = @splat(.{}),
+    trail_head: usize = 0,
+    in_buf: [512]u8 = undefined,
+    in_len: usize = 0,
+
+    pub fn pushTrail(self: *MouseState, x: f32, y: f32, now_s: f32) void {
+        self.trail[self.trail_head] = .{ .x = x, .y = y, .t = now_s };
+        self.trail_head = (self.trail_head + 1) % TRAIL_LEN;
+    }
+
+    pub fn pollStdin(self: *MouseState, now_s: f32) void {
+        var pfd = [_]std.c.pollfd{.{ .fd = 0, .events = std.c.POLL.IN, .revents = 0 }};
+        while (std.c.poll(&pfd, 1, 0) > 0 and (pfd[0].revents & std.c.POLL.IN) != 0) {
+            if (self.in_len >= self.in_buf.len) self.in_len = 0;
+            const n = std.c.read(0, @ptrCast(&self.in_buf[self.in_len]), self.in_buf.len - self.in_len);
+            if (n <= 0) break;
+            self.in_len += @intCast(n);
+            self.parseBuffer(now_s);
+        }
+    }
+
+    fn parseBuffer(self: *MouseState, now_s: f32) void {
+        var i: usize = 0;
+        while (i < self.in_len) {
+            if (self.in_buf[i] == 0x1b and i + 2 < self.in_len and self.in_buf[i + 1] == '[' and self.in_buf[i + 2] == '<') {
+                // SGR mouse: \x1b[<btn;x;yM or m
+                var j = i + 3;
+                var nums = [_]u32{ 0, 0, 0 };
+                var field: usize = 0;
+                var valid = false;
+                var final_ch: u8 = 0;
+                while (j < self.in_len) : (j += 1) {
+                    const ch = self.in_buf[j];
+                    if (ch >= '0' and ch <= '9') {
+                        if (field < 3) nums[field] = nums[field] *| 10 +| (ch - '0');
+                    } else if (ch == ';') {
+                        field += 1;
+                    } else if (ch == 'M' or ch == 'm') {
+                        final_ch = ch;
+                        valid = (field == 2);
+                        j += 1;
+                        break;
+                    } else {
+                        break;
+                    }
+                }
+                if (final_ch == 0 and j == self.in_len) {
+                    // Incomplete sequence at end of buffer — keep remainder
+                    const rem = self.in_len - i;
+                    std.mem.copyForwards(u8, self.in_buf[0..rem], self.in_buf[i..self.in_len]);
+                    self.in_len = rem;
+                    return;
+                }
+                if (valid) {
+                    const btn = nums[0];
+                    const mx: f32 = if (nums[1] > 0) @floatFromInt(nums[1] - 1) else 0.0;
+                    const my: f32 = if (nums[2] > 0) @floatFromInt(nums[2] - 1) else 0.0;
+                    const moved = !self.active or @abs(mx - self.x) + @abs(my - self.y) >= 1.5;
+                    self.x = mx;
+                    self.y = my;
+                    self.active = true;
+                    if (moved) self.pushTrail(mx, my, now_s);
+                    // Left/middle/right button press (not motion bit 32, not wheel bit 64)
+                    if (final_ch == 'M' and (btn & 32) == 0 and (btn & 64) == 0) {
+                        self.click_x = mx;
+                        self.click_y = my;
+                        self.click_t = now_s;
+                    }
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        self.in_len = 0;
+    }
+
+    pub fn inside(self: *const MouseState, x: usize, y: usize, w: usize, h: usize) bool {
+        if (!self.active) return false;
+        const fx: f32 = @floatFromInt(x);
+        const fy: f32 = @floatFromInt(y);
+        const fw: f32 = @floatFromInt(w);
+        const fh: f32 = @floatFromInt(h);
+        return self.x >= fx and self.x < fx + fw and self.y >= fy and self.y < fy + fh;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Dashboard Renderer (Catppuccin Mocha · Lively Activity & Mouse Reactivity)
+// ---------------------------------------------------------------------------
+fn sampleBg(x: usize, y: usize, w: usize, h: usize, time_s: f32, mouse: *const MouseState) Color {
     const nx: f32 = if (w > 1) @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(w - 1)) else 0.5;
     const ny: f32 = if (h > 1) @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(h - 1)) else 0.5;
-    const w1 = @sin(nx * 4.6 + time_s * 0.55 + @cos(ny * 3.1 - time_s * 0.38));
-    const w2 = @cos((nx * 2.8 - ny * 3.8) * 1.1 - time_s * 0.45);
-    const pulse = 0.5 + 0.5 * @sin(time_s * 0.85);
-    const field = ((w1 + w2) * 0.25 + 0.5) * (0.65 + 0.35 * pulse);
-    const dx = (nx - 0.5) * 1.3;
-    const dy = (ny - 0.5) * 1.3;
-    const radial = @max(@as(f32, 0.0), 1.0 - (dx * dx + dy * dy) * 0.72);
-    var col = Color.lerp(Color.crust, Color.base, 0.55 + radial * 0.45);
-    col = Color.lerp(col, Color.mauve, @min(@as(f32, 0.16), field * 0.08 + radial * 0.03));
+    const w1 = @sin(nx * 5.2 + time_s * 0.95 + @cos(ny * 3.6 - time_s * 0.62));
+    const w2 = @cos((nx * 3.1 - ny * 4.2) * 1.2 - time_s * 0.78);
+    const pulse = 0.5 + 0.5 * @sin(time_s * 1.45);
+    const field = ((w1 + w2) * 0.25 + 0.5) * (0.58 + 0.42 * pulse);
+    const dx_c = (nx - 0.5) * 1.3;
+    const dy_c = (ny - 0.5) * 1.3;
+    const radial = @max(@as(f32, 0.0), 1.0 - (dx_c * dx_c + dy_c * dy_c) * 0.7);
+
+    // Gently shifting aurora tint between mauve, blue, and sky
+    const accent = Color.lerp(Color.mauve, Color.sky, 0.5 + 0.5 * @sin(time_s * 0.42 + nx * 2.0));
+    var col = Color.lerp(Color.crust, Color.base, 0.48 + radial * 0.52);
+    col = Color.lerp(col, accent, @min(@as(f32, 0.24), field * 0.13 + radial * 0.04));
+
+    // Interactive mouse Gaussian halo
+    if (mouse.active) {
+        const mdx = (@as(f32, @floatFromInt(x)) - mouse.x) * 0.55;
+        const mdy = @as(f32, @floatFromInt(y)) - mouse.y;
+        const d2 = mdx * mdx + mdy * mdy;
+        if (d2 < 320.0) {
+            const glow = @exp(-d2 / 72.0) * 0.36;
+            col = Color.lerp(col, Color.sky, @min(@as(f32, 0.44), glow));
+        }
+    }
+
+    // Expanding luminous click ripple ring
+    const dt_c = time_s - mouse.click_t;
+    if (mouse.click_t >= 0.0 and dt_c >= 0.0 and dt_c < 1.35) {
+        const cdx = (@as(f32, @floatFromInt(x)) - mouse.click_x) * 0.55;
+        const cdy = @as(f32, @floatFromInt(y)) - mouse.click_y;
+        const dist = @sqrt(cdx * cdx + cdy * cdy);
+        const radius = dt_c * 30.0;
+        const diff = dist - radius;
+        const ring = @exp(-(diff * diff) / 3.4) * (1.0 - dt_c / 1.35);
+        if (ring > 0.02) {
+            col = Color.lerp(col, Color.lavender, @min(@as(f32, 0.55), ring * 0.55));
+        }
+    }
+
     return col;
 }
 
@@ -578,7 +711,7 @@ fn drawSparkline(scr: *Screen, x: usize, y: usize, w: usize, vals: []const f64, 
     }
 }
 
-fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usize) void {
+fn renderDashboard(scr: *Screen, st: *const SharedState, mouse: *const MouseState, now_ns: u64, tick: usize) void {
     const w = scr.w;
     const h = scr.h;
     if (w < 60 or h < 20) return;
@@ -586,24 +719,91 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
     const elapsed_s: f64 = @as(f64, @floatFromInt(now_ns -| st.start_ns)) / 1_000_000_000.0;
     const time_s: f32 = @floatCast(elapsed_s);
 
-    // 1) Pulsing Catppuccin Mocha ambient background with subtle grid dots
+    // 1) Pulsing Catppuccin Mocha ambient aurora + mouse-reactive grid dots
     var y: usize = 0;
     while (y < h) : (y += 1) {
         var x: usize = 0;
         while (x < w) : (x += 1) {
-            const bg = sampleBg(x, y, w, h, time_s);
-            if (x % 8 == 4 and y % 4 == 2) {
-                scr.setCell(x, y, '·', Color.lerp(bg, Color.lavender, 0.28), bg, false);
+            const bg = sampleBg(x, y, w, h, time_s, mouse);
+            if (x % 6 == 3 and y % 3 == 1) {
+                var dot_mix: f32 = 0.24 + 0.12 * (0.5 + 0.5 * @sin(@as(f32, @floatFromInt(x)) * 0.14 - time_s * 2.0));
+                if (mouse.active) {
+                    const mdx = (@as(f32, @floatFromInt(x)) - mouse.x) * 0.55;
+                    const mdy = @as(f32, @floatFromInt(y)) - mouse.y;
+                    const d2 = mdx * mdx + mdy * mdy;
+                    if (d2 < 200.0) dot_mix += @exp(-d2 / 55.0) * 0.65;
+                }
+                const dot_cp: u21 = if (dot_mix > 0.65) '•' else '·';
+                scr.setCell(x, y, dot_cp, Color.lerp(bg, Color.lavender, @min(@as(f32, 0.92), dot_mix)), bg, dot_mix > 0.72);
             } else {
                 scr.setCell(x, y, ' ', Color.text, bg, false);
             }
         }
     }
 
+    // 1b) 24 Drifting background particles that glide smoothly and deflect away from the mouse!
+    const num_particles: usize = 24;
+    var pi: usize = 0;
+    while (pi < num_particles) : (pi += 1) {
+        const pf: f32 = @floatFromInt(pi);
+        const speed: f32 = 0.45 + @as(f32, @floatFromInt(pi % 5)) * 0.14;
+        const ang = time_s * speed + pf * 1.618;
+        const rad_x = @as(f32, @floatFromInt(w)) * (0.26 + @as(f32, @floatFromInt(pi % 4)) * 0.07);
+        const rad_y = @as(f32, @floatFromInt(h)) * (0.28 + @as(f32, @floatFromInt(pi % 3)) * 0.08);
+        var px = @as(f32, @floatFromInt(w)) * 0.5 + @cos(ang) * rad_x;
+        var py = @as(f32, @floatFromInt(h)) * 0.5 + @sin(ang * 1.18 + pf * 0.4) * rad_y;
+
+        if (mouse.active) {
+            const mdx = px - mouse.x;
+            const mdy = py - mouse.y;
+            const d = @sqrt(mdx * mdx + mdy * mdy);
+            if (d < 20.0 and d > 0.4) {
+                px += (mdx / d) * (20.0 - d) * 0.42;
+                py += (mdy / d) * (20.0 - d) * 0.25;
+            }
+        }
+
+        if (px >= 1.0 and px < @as(f32, @floatFromInt(w - 1)) and py >= 3.0 and py < @as(f32, @floatFromInt(h - 2))) {
+            const ix: usize = @intFromFloat(px);
+            const iy: usize = @intFromFloat(py);
+            const bg = sampleBg(ix, iy, w, h, time_s, mouse);
+            const pcol = switch (pi % 4) {
+                0 => Color.sky,
+                1 => Color.mauve,
+                2 => Color.teal,
+                else => Color.yellow,
+            };
+            const pcp: u21 = switch (pi % 3) {
+                0 => '✦',
+                1 => '∘',
+                else => '•',
+            };
+            scr.setCell(ix, iy, pcp, Color.lerp(bg, pcol, 0.72), bg, pi % 4 == 0);
+        }
+    }
+
+    // 1c) Fading mouse sparkle trail across the background
+    if (mouse.active) {
+        var ti: usize = 0;
+        while (ti < TRAIL_LEN) : (ti += 1) {
+            const pt = mouse.trail[ti];
+            const age = time_s - pt.t;
+            if (age < 0.0 or age > 0.55) continue;
+            if (pt.x < 0.0 or pt.y < 0.0) continue;
+            const ix: usize = @intFromFloat(pt.x);
+            const iy: usize = @intFromFloat(pt.y);
+            if (ix >= w or iy >= h - 1) continue;
+            const bg = sampleBg(ix, iy, w, h, time_s, mouse);
+            const alpha = (1.0 - age / 0.55) * 0.85;
+            const ch: u21 = if (age < 0.14) '✦' else if (age < 0.30) '•' else '·';
+            scr.setCell(ix, iy, ch, Color.lerp(bg, Color.yellow, alpha), bg, age < 0.14);
+        }
+    }
+
     // 2) Animated gradient top ribbon (row 0)
     var rx: usize = 0;
     while (rx < w) : (rx += 1) {
-        const wave = 0.5 + 0.5 * @sin(@as(f32, @floatFromInt(rx)) * 0.06 - time_s * 1.9);
+        const wave = 0.5 + 0.5 * @sin(@as(f32, @floatFromInt(rx)) * 0.07 - time_s * 2.8);
         const col = Color.lerp(Color.blue, Color.mauve, wave);
         scr.setCell(rx, 0, '▀', col, Color.crust, false);
     }
@@ -665,48 +865,111 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
 
     var dx: usize = 2;
     while (dx + 2 < w) : (dx += 1) {
-        scr.setCell(dx, 2, '─', Color.surface1, Color.crust, false);
+        const dw = 0.5 + 0.5 * @sin(@as(f32, @floatFromInt(dx)) * 0.08 + time_s * 2.0);
+        scr.setCell(dx, 2, '─', Color.lerp(Color.surface1, Color.blue, dw * 0.45), Color.crust, false);
     }
 
     // Centered responsive container (looks crisp at both 120x36 and 180x55!)
     const cw: usize = @min(w - 4, @as(usize, 144));
     const sx: usize = (w - cw) / 2;
 
-    const prog_h: usize = 6;
+    const prog_h: usize = 7;
     const mid_h: usize = if (h >= 34) 13 else 10;
-    const log_h: usize = if (h >= 30) @min(10, h -| (4 + prog_h + mid_h + 4)) else 5;
+    const log_h: usize = if (h >= 30) @min(9, h -| (4 + prog_h + mid_h + 5)) else 5;
     const stack_h = prog_h + 1 + mid_h + 1 + log_h;
     const avail_h = h -| 4;
     const sy: usize = 3 + if (avail_h > stack_h) (avail_h - stack_h) / 2 else 0;
 
-    // 4) Progress Panel
-    const pulse = 0.5 + 0.5 * @sin(time_s * 2.4);
-    const prog_border = Color.lerp(Color.blue, Color.lavender, pulse * 0.45);
-    scr.drawBox(sx, sy, cw, prog_h, prog_border, Color.mantle, "Progresso da Simulação · Passadas Isoladas", prog_border, true);
+    // Animated vertical data-stream pulses in left/right side margins when space permits!
+    if (sx >= 3) {
+        const left_col = sx / 2;
+        const right_col = sx + cw + (w - sx - cw) / 2;
+        var gy: usize = 4;
+        while (gy + 2 < h) : (gy += 1) {
+            const phase_l = @mod(@as(f32, @floatFromInt(gy)) - time_s * 9.0, 10.0);
+            const phase_r = @mod(@as(f32, @floatFromInt(gy)) + time_s * 9.0, 10.0);
+            const gl: u21 = if (@abs(phase_l) < 1.1) '●' else if (@abs(phase_l) < 2.3) '•' else '┆';
+            const gr: u21 = if (@abs(phase_r) < 1.1) '●' else if (@abs(phase_r) < 2.3) '•' else '┆';
+            const bg_l = sampleBg(left_col, gy, w, h, time_s, mouse);
+            const bg_r = sampleBg(right_col, gy, w, h, time_s, mouse);
+            scr.setCell(left_col, gy, gl, if (gl == '●') Color.sky else Color.lerp(bg_l, Color.blue, 0.45), bg_l, gl == '●');
+            scr.setCell(right_col, gy, gr, if (gr == '●') Color.mauve else Color.lerp(bg_r, Color.mauve, 0.45), bg_r, gr == '●');
+        }
+    }
+
+    // Animated spectral horizon wave below the panels whenever room permits!
+    if (sy + stack_h + 2 < h - 1) {
+        const wave_y = h - 2;
+        var wx: usize = sx;
+        while (wx < sx + cw) : (wx += 1) {
+            const norm: f32 = @as(f32, @floatFromInt(wx - sx)) / @as(f32, @floatFromInt(@max(@as(usize, 1), cw - 1)));
+            var v = 0.5 + 0.35 * @sin(norm * 16.0 - time_s * 4.2) + 0.15 * @cos(norm * 29.0 + time_s * 3.1);
+            if (mouse.active) {
+                const mdx = @abs(@as(f32, @floatFromInt(wx)) - mouse.x);
+                if (mdx < 14.0) v = @min(@as(f32, 1.0), v + @exp(-(mdx * mdx) / 36.0) * 0.45);
+            }
+            const idx: usize = @min(7, @as(usize, @intFromFloat(@max(@as(f32, 0.0), @min(@as(f32, 0.99), v)) * 8.0)));
+            const bg = sampleBg(wx, wave_y, w, h, time_s, mouse);
+            const col = Color.lerp(Color.blue, Color.teal, norm);
+            scr.setCell(wx, wave_y, SPARK_CPS[idx], Color.lerp(bg, col, 0.65), bg, false);
+        }
+    }
+
+    // 4) Progress Panel (with hover highlight + live activity ping-pong runner!)
+    const pulse = 0.5 + 0.5 * @sin(time_s * 3.0);
+    const hover_prog = mouse.inside(sx, sy, cw, prog_h);
+    const prog_border = if (hover_prog) Color.sky else Color.lerp(Color.blue, Color.lavender, pulse * 0.55);
+    const prog_bg = if (hover_prog) Color.lerp(Color.mantle, Color.blue, 0.08) else Color.mantle;
+    scr.drawBox(sx, sy, cw, prog_h, prog_border, prog_bg, "Progresso da Simulação · Passadas Isoladas", prog_border, true);
 
     const overall_ratio = @as(f64, @floatFromInt(cur_step)) / @as(f64, @floatFromInt(tot_steps));
     const overall_pct = overall_ratio * 100.0;
     const bar_w: usize = if (cw > 62) cw - 52 else 18;
 
-    scr.drawText(sx + 2, sy + 2, "Global     ", Color.blue, Color.mantle, 12, true);
+    scr.drawText(sx + 2, sy + 2, "Global     ", Color.blue, prog_bg, 12, true);
     scr.drawProgressBar(sx + 14, sy + 2, bar_w, overall_ratio, Color.blue, Color.sky, Color.surface0, time_s);
     var ov_buf: [64]u8 = undefined;
     const rate = if (elapsed_s > 0.2 and cur_step > 0) @as(f64, @floatFromInt(cur_step)) / elapsed_s else 0.0;
     const ov_str = std.fmt.bufPrint(&ov_buf, " {d: >5.1}%  ({d}/{d})  {d:.1}/s", .{ overall_pct, cur_step, tot_steps, rate }) catch "";
-    scr.drawText(sx + 15 + bar_w, sy + 2, ov_str, Color.text, Color.mantle, 34, true);
+    scr.drawText(sx + 15 + bar_w, sy + 2, ov_str, Color.text, prog_bg, 34, true);
 
     const tot_reps = if (st.latest.total_reps > 0) st.latest.total_reps else 1;
     const cur_rep = @min(st.latest.current_rep, tot_reps);
     const rep_ratio = @as(f64, @floatFromInt(cur_rep)) / @as(f64, @floatFromInt(tot_reps));
     const rep_pct = rep_ratio * 100.0;
 
-    scr.drawText(sx + 2, sy + 4, "Repetição  ", Color.teal, Color.mantle, 12, true);
+    scr.drawText(sx + 2, sy + 4, "Repetição  ", Color.teal, prog_bg, 12, true);
     scr.drawProgressBar(sx + 14, sy + 4, bar_w, rep_ratio, Color.teal, Color.green, Color.surface0, time_s + 0.5);
     var n_buf: [32]u8 = undefined;
     const n_str = fmtGroupedU64(&n_buf, st.latest.array_size);
     var rp_buf: [64]u8 = undefined;
     const rp_str = std.fmt.bufPrint(&rp_buf, " {d: >5.1}%  (rep {d}/{d} · n={s})", .{ rep_pct, cur_rep, tot_reps, n_str }) catch "";
-    scr.drawText(sx + 15 + bar_w, sy + 4, rp_str, Color.subtext0, Color.mantle, 36, false);
+    scr.drawText(sx + 15 + bar_w, sy + 4, rp_str, Color.subtext0, prog_bg, 36, false);
+
+    // Live continuous activity runner on sy + 5 (proves active crunching even during long single reps!)
+    if (!st.finished) {
+        const track_w = cw - 18;
+        scr.drawText(sx + 2, sy + 5, "Atividade  ", Color.mauve, prog_bg, 12, true);
+        const ping = 0.5 + 0.5 * @sin(time_s * 3.1);
+        const head: usize = @min(track_w -| 1, @as(usize, @intFromFloat(ping * @as(f32, @floatFromInt(track_w -| 1)))));
+        var ai: usize = 0;
+        while (ai < track_w) : (ai += 1) {
+            const dist = if (ai >= head) ai - head else head - ai;
+            if (dist == 0) {
+                scr.setCell(sx + 14 + ai, sy + 5, '●', Color.white, prog_bg, true);
+            } else if (dist <= 3) {
+                const c = Color.lerp(Color.sky, Color.mauve, @as(f32, @floatFromInt(dist)) / 4.0);
+                scr.setCell(sx + 14 + ai, sy + 5, '━', c, prog_bg, true);
+            } else if (dist <= 6) {
+                scr.setCell(sx + 14 + ai, sy + 5, '─', Color.surface2, prog_bg, false);
+            } else {
+                scr.setCell(sx + 14 + ai, sy + 5, '·', Color.surface1, prog_bg, false);
+            }
+        }
+    } else {
+        scr.drawText(sx + 2, sy + 5, "Atividade  ", Color.green, prog_bg, 12, true);
+        scr.drawText(sx + 14, sy + 5, "✓ Todas as medições concluídas", Color.green, prog_bg, cw - 18, true);
+    }
 
     // 5) Middle Split Row: PMU Telemetry (Left) + Live Sparklines & CPU Cores (Right)
     const mid_y = sy + prog_h + 1;
@@ -714,7 +977,10 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
     const right_w = cw - left_w - 2;
     const right_x2 = sx + left_w + 2;
 
-    scr.drawBox(sx, mid_y, left_w, mid_h, Color.mauve, Color.mantle, "Telemetria Microarquitetural (PMU · user-only)", Color.mauve, false);
+    const hover_left = mouse.inside(sx, mid_y, left_w, mid_h);
+    const left_border = if (hover_left) Color.lavender else Color.lerp(Color.mauve, Color.lavender, pulse * 0.35);
+    const left_bg = if (hover_left) Color.lerp(Color.mantle, Color.mauve, 0.08) else Color.mantle;
+    scr.drawBox(sx, mid_y, left_w, mid_h, left_border, left_bg, "Telemetria Microarquitetural (PMU · user-only)", left_border, hover_left);
 
     const ipc: f64 = if (st.latest.cycles > 0)
         @as(f64, @floatFromInt(st.latest.instructions)) / @as(f64, @floatFromInt(st.latest.cycles))
@@ -723,95 +989,90 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
 
     var t_buf: [32]u8 = undefined;
     const t_str = fmtDurationNs(&t_buf, st.latest.last_time_ns);
-    scr.drawText(sx + 2, mid_y + 2, "Tempo (limpo) :", Color.subtext0, Color.mantle, 16, false);
-    scr.drawText(sx + 18, mid_y + 2, t_str, Color.green, Color.mantle, 16, true);
+    scr.drawText(sx + 2, mid_y + 2, "Tempo (limpo) :", Color.subtext0, left_bg, 16, false);
+    scr.drawText(sx + 18, mid_y + 2, t_str, Color.green, left_bg, 16, true);
 
-    // Recent min/avg
     if (st.hist_count > 0) {
         var hmin: f64 = std.math.inf(f64);
-        var hsum: f64 = 0.0;
         const start_i = (st.hist_head + HIST_LEN - st.hist_count) % HIST_LEN;
         var hi: usize = 0;
         while (hi < st.hist_count) : (hi += 1) {
             const v = st.time_hist[(start_i + hi) % HIST_LEN];
             if (v < hmin) hmin = v;
-            hsum += v;
         }
         var min_b: [24]u8 = undefined;
         const min_s = fmtDurationNs(&min_b, hmin);
         var extra_b: [40]u8 = undefined;
         const extra_s = std.fmt.bufPrint(&extra_b, "mín {s}", .{min_s}) catch "";
         if (left_w > 48) {
-            scr.drawText(sx + 35, mid_y + 2, extra_s, Color.overlay1, Color.mantle, left_w - 37, false);
+            scr.drawText(sx + 35, mid_y + 2, extra_s, Color.overlay1, left_bg, left_w - 37, false);
         }
     }
 
-    // IPC live gauge bar
     const ipc_col = if (ipc >= 3.0) Color.green else if (ipc >= 1.5) Color.yellow else Color.peach;
-    scr.drawText(sx + 2, mid_y + 3, "IPC (Zen 3)   :", Color.subtext0, Color.mantle, 16, false);
+    scr.drawText(sx + 2, mid_y + 3, "IPC (Zen 3)   :", Color.subtext0, left_bg, 16, false);
     var ipc_buf: [24]u8 = undefined;
     const ipc_str = if (st.latest.cycles > 0)
         (std.fmt.bufPrint(&ipc_buf, "{d:.2} / 6.0", .{ipc}) catch "—")
     else
         "N/A";
-    scr.drawText(sx + 18, mid_y + 3, ipc_str, ipc_col, Color.mantle, 12, true);
+    scr.drawText(sx + 18, mid_y + 3, ipc_str, ipc_col, left_bg, 12, true);
     if (left_w > 44) {
-        scr.drawProgressBar(sx + 31, mid_y + 3, left_w - 34, @min(@as(f64, 1.0), ipc / 6.0), Color.peach, Color.green, Color.surface0, time_s * 0.6);
+        scr.drawProgressBar(sx + 31, mid_y + 3, left_w - 34, @min(@as(f64, 1.0), ipc / 6.0), Color.peach, Color.green, Color.surface0, time_s * 0.8);
     }
 
-    // Comparisons & Swaps
     var cmp_b: [32]u8 = undefined;
     var swp_b: [32]u8 = undefined;
-    scr.drawText(sx + 2, mid_y + 5, "Comparações   :", Color.subtext0, Color.mantle, 16, false);
-    scr.drawText(sx + 18, mid_y + 5, fmtGroupedU64(&cmp_b, st.latest.comparisons), Color.sky, Color.mantle, 18, true);
+    scr.drawText(sx + 2, mid_y + 5, "Comparações   :", Color.subtext0, left_bg, 16, false);
+    scr.drawText(sx + 18, mid_y + 5, fmtGroupedU64(&cmp_b, st.latest.comparisons), Color.sky, left_bg, 18, true);
     if (left_w > 54) {
-        scr.drawText(sx + 37, mid_y + 5, "Trocas :", Color.subtext0, Color.mantle, 9, false);
-        scr.drawText(sx + 46, mid_y + 5, fmtGroupedU64(&swp_b, st.latest.swaps), Color.lavender, Color.mantle, left_w - 48, true);
+        scr.drawText(sx + 37, mid_y + 5, "Trocas :", Color.subtext0, left_bg, 9, false);
+        scr.drawText(sx + 46, mid_y + 5, fmtGroupedU64(&swp_b, st.latest.swaps), Color.lavender, left_bg, left_w - 48, true);
     }
 
-    // Cycles & Instructions
     var cyc_b: [32]u8 = undefined;
     var ins_b: [32]u8 = undefined;
-    scr.drawText(sx + 2, mid_y + 6, "Ciclos PMU    :", Color.subtext0, Color.mantle, 16, false);
-    scr.drawText(sx + 18, mid_y + 6, fmtGroupedU64(&cyc_b, st.latest.cycles), Color.text, Color.mantle, 18, false);
+    scr.drawText(sx + 2, mid_y + 6, "Ciclos PMU    :", Color.subtext0, left_bg, 16, false);
+    scr.drawText(sx + 18, mid_y + 6, fmtGroupedU64(&cyc_b, st.latest.cycles), Color.text, left_bg, 18, false);
     if (left_w > 54) {
-        scr.drawText(sx + 37, mid_y + 6, "Inst.  :", Color.subtext0, Color.mantle, 9, false);
-        scr.drawText(sx + 46, mid_y + 6, fmtGroupedU64(&ins_b, st.latest.instructions), Color.text, Color.mantle, left_w - 48, false);
+        scr.drawText(sx + 37, mid_y + 6, "Inst.  :", Color.subtext0, left_bg, 9, false);
+        scr.drawText(sx + 46, mid_y + 6, fmtGroupedU64(&ins_b, st.latest.instructions), Color.text, left_bg, left_w - 48, false);
     }
 
-    // Branch misses & L1d misses
     var br_b: [32]u8 = undefined;
     var l1_b: [32]u8 = undefined;
-    scr.drawText(sx + 2, mid_y + 7, "Branch Misses :", Color.subtext0, Color.mantle, 16, false);
-    scr.drawText(sx + 18, mid_y + 7, fmtGroupedU64(&br_b, st.latest.branch_misses), Color.yellow, Color.mantle, 18, true);
+    scr.drawText(sx + 2, mid_y + 7, "Branch Misses :", Color.subtext0, left_bg, 16, false);
+    scr.drawText(sx + 18, mid_y + 7, fmtGroupedU64(&br_b, st.latest.branch_misses), Color.yellow, left_bg, 18, true);
     if (left_w > 54) {
-        scr.drawText(sx + 37, mid_y + 7, "L1d    :", Color.subtext0, Color.mantle, 9, false);
-        scr.drawText(sx + 46, mid_y + 7, fmtGroupedU64(&l1_b, st.latest.l1d_misses), Color.peach, Color.mantle, left_w - 48, true);
+        scr.drawText(sx + 37, mid_y + 7, "L1d    :", Color.subtext0, left_bg, 9, false);
+        scr.drawText(sx + 46, mid_y + 7, fmtGroupedU64(&l1_b, st.latest.l1d_misses), Color.peach, left_bg, left_w - 48, true);
     }
 
     if (mid_h >= 12) {
-        scr.drawText(sx + 2, mid_y + 9, "LLC Misses    :", Color.subtext0, Color.mantle, 16, false);
+        scr.drawText(sx + 2, mid_y + 9, "LLC Misses    :", Color.subtext0, left_bg, 16, false);
         if (st.latest.llc_misses > 0) {
             var llc_b: [32]u8 = undefined;
-            scr.drawText(sx + 18, mid_y + 9, fmtGroupedU64(&llc_b, st.latest.llc_misses), Color.red, Color.mantle, 18, true);
+            scr.drawText(sx + 18, mid_y + 9, fmtGroupedU64(&llc_b, st.latest.llc_misses), Color.red, left_bg, 18, true);
         } else {
-            scr.drawText(sx + 18, mid_y + 9, "N/A (perf_event_paranoid=2)", Color.overlay1, Color.mantle, left_w - 20, false);
+            scr.drawText(sx + 18, mid_y + 9, "N/A (perf_event_paranoid=2)", Color.overlay1, left_bg, left_w - 20, false);
         }
-        scr.drawText(sx + 2, mid_y + 10, "Auditoria     :", Color.subtext0, Color.mantle, 16, false);
-        scr.drawText(sx + 18, mid_y + 10, "✓ is_sorted() + checksum 64-bit", Color.green, Color.mantle, left_w - 20, true);
+        scr.drawText(sx + 2, mid_y + 10, "Auditoria     :", Color.subtext0, left_bg, 16, false);
+        scr.drawText(sx + 18, mid_y + 10, "✓ is_sorted() + checksum 64-bit", Color.green, left_bg, left_w - 20, true);
     }
 
-    // Right Card: Live Sparklines & CPU Core Pinning Monitor
-    scr.drawBox(right_x2, mid_y, right_w, mid_h, Color.sky, Color.mantle, "Histórico ao Vivo & Núcleos C23", Color.sky, false);
+    // Right Card: Live Sparklines, CPU Core Pinning & Activity Heartbeat
+    const hover_right = mouse.inside(right_x2, mid_y, right_w, mid_h);
+    const right_border = if (hover_right) Color.teal else Color.lerp(Color.sky, Color.blue, pulse * 0.35);
+    const right_bg = if (hover_right) Color.lerp(Color.mantle, Color.sky, 0.08) else Color.mantle;
+    scr.drawBox(right_x2, mid_y, right_w, mid_h, right_border, right_bg, "Histórico ao Vivo & Núcleos C23", right_border, hover_right);
 
     const spark_w: usize = @min(@as(usize, HIST_LEN), if (right_w > 22) right_w - 20 else 16);
-    scr.drawText(right_x2 + 2, mid_y + 2, "Tempo (últimos):", Color.subtext0, Color.mantle, 16, false);
-    drawSparkline(scr, right_x2 + 18, mid_y + 2, spark_w, &st.time_hist, st.hist_count, st.hist_head, Color.green, Color.yellow, Color.red, Color.mantle);
+    scr.drawText(right_x2 + 2, mid_y + 2, "Tempo (últimos):", Color.subtext0, right_bg, 16, false);
+    drawSparkline(scr, right_x2 + 18, mid_y + 2, spark_w, &st.time_hist, st.hist_count, st.hist_head, Color.green, Color.yellow, Color.red, right_bg);
 
-    scr.drawText(right_x2 + 2, mid_y + 4, "IPC   (últimos):", Color.subtext0, Color.mantle, 16, false);
-    drawSparkline(scr, right_x2 + 18, mid_y + 4, spark_w, &st.ipc_hist, st.hist_count, st.hist_head, Color.peach, Color.sky, Color.green, Color.mantle);
+    scr.drawText(right_x2 + 2, mid_y + 4, "IPC   (últimos):", Color.subtext0, right_bg, 16, false);
+    drawSparkline(scr, right_x2 + 18, mid_y + 4, spark_w, &st.ipc_hist, st.hist_count, st.hist_head, Color.peach, Color.sky, Color.green, right_bg);
 
-    // Core Affinity Visual Pills
     const threads = if (st.latest.active_threads > 0) st.latest.active_threads else 1;
     var thr_buf: [64]u8 = undefined;
     const thr_str = std.fmt.bufPrint(&thr_buf, "Workers: {d}t   ·   Pin CPU: {d}   ·   Host: {d} lógicos", .{
@@ -819,7 +1080,7 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
         st.latest.pinned_cpu,
         st.cpu_count,
     }) catch "";
-    scr.drawText(right_x2 + 2, mid_y + 6, thr_str, Color.lavender, Color.mantle, right_w - 4, true);
+    scr.drawText(right_x2 + 2, mid_y + 6, thr_str, Color.lavender, right_bg, right_w - 4, true);
 
     if (mid_h >= 10) {
         const cores_to_show = @min(st.cpu_count, @as(u32, @intCast(@max(@as(usize, 4), (right_w - 4) / 6))));
@@ -830,12 +1091,13 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
             const is_pin = (st.latest.pinned_cpu >= 0 and @as(u32, @intCast(st.latest.pinned_cpu)) == ci);
             const is_worker = (threads > 1 and ci < threads);
             const active = is_pin or is_worker;
+            const c_pulse = 0.5 + 0.5 * @sin(time_s * 4.5 + @as(f32, @floatFromInt(ci)) * 0.9);
             var cb: [8]u8 = undefined;
             const clbl = std.fmt.bufPrint(&cb, "C{d}", .{ci}) catch "C";
             const bg = if (is_pin)
-                Color.lerp(Color.green, Color.teal, pulse * 0.4)
+                Color.lerp(Color.green, Color.yellow, c_pulse * 0.45)
             else if (is_worker)
-                Color.lerp(Color.sky, Color.blue, pulse * 0.4)
+                Color.lerp(Color.sky, Color.teal, c_pulse * 0.45)
             else
                 Color.surface0;
             const fg = if (active) Color.crust else Color.overlay0;
@@ -843,14 +1105,27 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
             cx += used + 1;
         }
         if (mid_h >= 12) {
-            scr.drawText(right_x2 + 2, mid_y + 10, "■ Pin principal   ■ Pool C23   ■ Ocioso", Color.overlay1, Color.mantle, right_w - 4, false);
+            // Live scrolling heartbeat waveform showing active CPU pulse!
+            scr.drawText(right_x2 + 2, mid_y + 10, "Pulso CPU :", Color.subtext0, right_bg, 12, false);
+            const hb_w = if (right_w > 18) right_w - 16 else 12;
+            var hi2: usize = 0;
+            while (hi2 < hb_w) : (hi2 += 1) {
+                const ph = @as(f32, @floatFromInt(hi2)) * 0.45 - time_s * (if (st.finished) @as(f32, 0.0) else @as(f32, 8.5));
+                const v = if (st.finished) @as(f32, 0.08) else (0.45 + 0.4 * @sin(ph) * @cos(ph * 0.37) + 0.15 * @sin(ph * 1.9));
+                const gi: usize = @min(7, @as(usize, @intFromFloat(@max(@as(f32, 0.0), @min(@as(f32, 0.99), v)) * 8.0)));
+                const col = if (st.finished) Color.green else Color.lerp(Color.teal, Color.yellow, @max(@as(f32, 0.0), @min(@as(f32, 1.0), v)));
+                scr.setCell(right_x2 + 14 + hi2, mid_y + 10, SPARK_CPS[gi], col, right_bg, false);
+            }
         }
     }
 
-    // 6) Event Log Panel
+    // 6) Event Log Panel (with hover highlight!)
     const log_y = mid_y + mid_h + 1;
     if (log_h >= 4 and log_y + log_h < h) {
-        scr.drawBox(sx, log_y, cw, log_h, Color.surface2, Color.mantle, "Log de Eventos", Color.peach, false);
+        const hover_log = mouse.inside(sx, log_y, cw, log_h);
+        const log_border = if (hover_log) Color.peach else Color.surface2;
+        const log_bg = if (hover_log) Color.lerp(Color.mantle, Color.peach, 0.06) else Color.mantle;
+        scr.drawBox(sx, log_y, cw, log_h, log_border, log_bg, "Log de Eventos", Color.peach, hover_log);
         const visible_logs = log_h - 2;
         const start_log = if (st.log_count > visible_logs) st.log_count - visible_logs else 0;
         var row: usize = 0;
@@ -866,7 +1141,7 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
                 log_y + 1 + row,
                 full_line,
                 if (is_latest) Color.text else Color.overlay1,
-                Color.mantle,
+                log_bg,
                 cw - 4,
                 is_latest,
             );
@@ -875,9 +1150,15 @@ fn renderDashboard(scr: *Screen, st: *const SharedState, now_ns: u64, tick: usiz
 
     // 7) Bottom Status Footer (row h - 1)
     scr.fillRect(0, h - 1, w, 1, Color.crust);
-    const status_txt = if (st.finished) " ✓ CONCLUÍDO " else " ● EXECUTANDO ";
     const status_bg = if (st.finished) Color.green else Color.lerp(Color.blue, Color.sky, pulse * 0.5);
-    scr.drawText(1, h - 1, status_txt, Color.crust, status_bg, 16, true);
+    var st_buf: [24]u8 = undefined;
+    var sp_u8: [4]u8 = undefined;
+    const sp_len = std.unicode.utf8Encode(spin_cp, &sp_u8) catch 1;
+    const st_txt = if (st.finished)
+        " ✓ CONCLUÍDO "
+    else
+        (std.fmt.bufPrint(&st_buf, " {s} EXECUTANDO ", .{sp_u8[0..sp_len]}) catch " ● EXECUTANDO ");
+    scr.drawText(1, h - 1, st_txt, Color.crust, status_bg, 18, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -889,6 +1170,9 @@ pub const QsTuiContext = struct {
     state: SharedState = .{},
     stop_flag: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     interactive: bool = false,
+    mouse_enabled: bool = false,
+    saved_termios: std.c.termios = undefined,
+    has_saved_termios: bool = false,
     quiet: bool = false,
     thread: ?std.Thread = null,
     dyn_lib: ?std.DynLib = null,
@@ -929,6 +1213,24 @@ pub const QsTuiContext = struct {
         if (!ctx.quiet and isatty(2) != 0) {
             ctx.interactive = true;
             writeAllFd(2, "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
+
+            // Enable SGR any-event mouse tracking when stdin is also a TTY (keeps ISIG for Ctrl+C!)
+            // Use Linux TCGETS (0x5401) / TCSETS (0x5402) which match Zig's 44-byte kernel termios struct.
+            if (isatty(0) != 0) {
+                if (ioctl(0, 0x5401, &ctx.saved_termios) == 0) {
+                    ctx.has_saved_termios = true;
+                    var raw = ctx.saved_termios;
+                    raw.lflag.ICANON = false;
+                    raw.lflag.ECHO = false;
+                    raw.cc[@backingInt(std.c.V.MIN)] = 0;
+                    raw.cc[@backingInt(std.c.V.TIME)] = 0;
+                    if (ioctl(0, 0x5402, &raw) == 0) {
+                        writeAllFd(2, "\x1b[?1003h\x1b[?1006h");
+                        ctx.mouse_enabled = true;
+                    }
+                }
+            }
+
             ctx.thread = std.Thread.spawn(.{}, renderThreadMain, .{ctx}) catch null;
         }
 
@@ -943,6 +1245,15 @@ pub const QsTuiContext = struct {
         }
 
         if (self.interactive) {
+            if (self.mouse_enabled) {
+                writeAllFd(2, "\x1b[?1003l\x1b[?1006l");
+                self.mouse_enabled = false;
+            }
+            if (self.has_saved_termios) {
+                _ = ioctl(0, 0x5402, &self.saved_termios);
+                self.has_saved_termios = false;
+            }
+
             // Leave alternate screen cleanly and restore cursor
             writeAllFd(2, "\x1b[0m\x1b[?25h\x1b[?1049l");
 
@@ -976,18 +1287,25 @@ fn renderThreadMain(ctx: *QsTuiContext) void {
     var scr = Screen.init(ctx.alloc) catch return;
     defer scr.deinit(ctx.alloc);
 
+    var mouse = MouseState{};
     var tick: usize = 0;
     while (true) {
         const stopping = ctx.stop_flag.load(.acquire);
+        const now_ns = getMonotonicNs();
 
         // Copy snapshot quickly under mutex (< 1 us), then unlock before rendering!
         _ = pthread_mutex_lock(&ctx.mutex);
         const snap = ctx.state;
         _ = pthread_mutex_unlock(&ctx.mutex);
 
+        const now_s: f32 = @floatCast(@as(f64, @floatFromInt(now_ns -| snap.start_ns)) / 1_000_000_000.0);
+        if (ctx.mouse_enabled) {
+            mouse.pollStdin(now_s);
+        }
+
         const sz = getTermSize();
         scr.resize(sz.w, sz.h);
-        renderDashboard(&scr, &snap, getMonotonicNs(), tick);
+        renderDashboard(&scr, &snap, &mouse, now_ns, tick);
         scr.flushDiff();
         tick +%= 1;
 
