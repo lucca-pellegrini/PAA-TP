@@ -117,6 +117,8 @@ bm == "tp_official" {
     if (tp_repetitions == 0) tp_repetitions = $(col["repetitions"]) + 0
     tp_ms[ds, var, n] = $(col["mean_ms"]) + 0
     tp_cmp[ds, var, n] = $(col["comparisons"]) + 0
+    tp_swp[ds, var, n] = $(col["swaps"]) + 0
+    tp_mov[ds, var, n] = $(col["moves"]) + 0
     depth = $(col["depth_exceeded"]) + 0
     tp_depth[ds, var, n] = depth
     if (depth == 1) {
@@ -324,6 +326,8 @@ END {
 
             def_cmd("ValTp" d_tag v_tag "Ms", fmt_dec(tp_ms[d_name, v_name, d_rep_n], 4))
             def_cmd("ValTp" d_tag v_tag "Cmp", fmt_int(tp_cmp[d_name, v_name, d_rep_n]))
+            def_cmd("ValTp" d_tag v_tag "Swp", fmt_int(tp_swp[d_name, v_name, d_rep_n]))
+            def_cmd("ValTp" d_tag v_tag "Mov", fmt_int(tp_mov[d_name, v_name, d_rep_n]))
             def_cmd("ValTp" d_tag v_tag "MaxNMs", fmt_dec(tp_ms[d_name, v_name, d_max_n], 4))
             def_cmd("ValTp" d_tag v_tag "MaxNCmp", fmt_int(tp_cmp[d_name, v_name, d_max_n]))
         }
@@ -356,7 +360,7 @@ END {
     def_cmd("ValTpDepthTradFixedTotalCount", fmt_int(tp_depth_trad_fixed_total))
     def_cmd("ValTpDepthKillerTotalCount", fmt_int(tp_depth_killer_total))
     def_cmd("ValTpDepthExceededTotal", fmt_int(tp_depth_total_derived))
-    def_cmd("ValTpDepthLimit", "4096")
+    def_cmd("ValTpDepthLimit", fmt_int(4096))
     def_cmd("ValTpStackLimitMib", "8")
 
     def_cmd("ValTpDepthTradFixedCount", fmt_int(tp_depth_trad_fixed_total))
@@ -524,7 +528,9 @@ END {
     par6_100m_ms = ext_ms["ext_random", "parallel_6t", 100000000]
     sp4_100m = (par4_100m_ms > 0) ? serial_100m_ms / par4_100m_ms : 3.68
     sp6_100m = (par6_100m_ms > 0) ? serial_100m_ms / par6_100m_ms : 3.67
+    eff4_100m = (sp4_100m / 4.0) * 100.0
     def_cmd("ValExtRandHundredMParFourSpeedup", fmt_dec(sp4_100m, 2))
+    def_cmd("ValExtRandHundredMParFourEff", fmt_dec(eff4_100m, 1))
     def_cmd("ValExtRandHundredMParSixSpeedup", fmt_dec(sp6_100m, 2))
 
     part80_serial_ms = ext_ms["ext_partial_80", "hoare_med3", 50000]

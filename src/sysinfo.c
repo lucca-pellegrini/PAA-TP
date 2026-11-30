@@ -280,10 +280,17 @@ qs_sysinfo_write_latex(const QsHostInfo *const restrict info, const char *const 
 	if (dot != nullptr)
 		*dot = ',';
 
+	char compiler_short[128];
+	snprintf(compiler_short, sizeof(compiler_short), "%s", info->compiler_version);
+	char *const paren = strstr(compiler_short, " (");
+	if (paren != nullptr)
+		*paren = '\0';
+
 	fprintf(fp, "Cache L3 (LLC compartilhada) & %zu MiB (%u-way) \\\\\n", info->l3_bytes / (1024 * 1024), l3_ways);
 	fprintf(fp, "Mem\\'oria Principal (RAM) & %s GiB \\\\\n", ram_buf);
 	fprintf(fp, "Sistema Operacional & Linux %s (\\texttt{perf\\_event\\_paranoid=%d}) \\\\\n", info->kernel_release, info->perf_event_paranoid);
-	fprintf(fp, "Compilador C23 & %s \\\\\n", info->compiler_version);
+	fprintf(fp, "Compilador C23 & %s \\\\\n", compiler_short);
+	fprintf(fp, "Op\\c{c}\\~oes de Compila\\c{c}\\~ao & \\texttt{-std=c23 -O3 -march=native -Wall -Wextra -Wpedantic} \\\\\n");
 	fprintf(fp, "\\bottomrule\n");
 	fprintf(fp, "\\end{tabular}\n");
 
