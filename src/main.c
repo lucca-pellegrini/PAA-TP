@@ -85,11 +85,84 @@ typedef struct {
 	bool headless; ///< Desativa toda saída interativa de progresso
 	bool force_static_jit; ///< Ignora recompilação JIT e força o kernel estático
 	bool dry_run; ///< Apenas analisa e valida os arquivos `.qs` sem executar
+	bool summary; ///< Exibe explorador TUI interativo ou tabela completa em `stdout` ao final
 	const char *sysinfo_csv; ///< Caminho opcional para exportar topologia em CSV
 	const char *sysinfo_tex; ///< Caminho opcional para exportar topologia em LaTeX
 	const char **files; ///< Lista de arquivos `.qs` informados como argumentos posicionais
 	size_t n_files; ///< Quantidade de entradas em `files`
 } CliArgs;
+
+/// Lista dinâmica de registros consolidados coletados quando `--summary` está ativo
+typedef struct {
+	QsUiSummaryRow *rows; ///< Vetor contíguo de linhas de resumo
+	size_t count; ///< Quantidade de linhas registradas
+	size_t cap; ///< Capacidade alocada em `rows`
+} QsSummaryList;
+
+static void
+summary_list_push(QsSummaryList *const restrict list, const QsUiSummaryRow *const restrict row)
+{
+	if (!list || !row)
+		return;
+	if (list->count >= list->cap) {
+		const size_t new_cap = list->cap > 0 ? list->cap * 2 : 32;
+		QsUiSummaryRow *const grown = realloc(list->rows, new_cap * sizeof(*grown));
+		if (!grown)
+			return;
+		list->rows = grown;
+		list->cap = new_cap;
+	}
+	list->rows[list->count++] = *row;
+}
+
+/**
+ * Imprime os resultados exaustivos em formato CSV tabular alinhado diretamente em `stdout`
+ * (fallback utilizado com `--summary` quando o plugin TUI não está disponível)
+ */
+static void
+print_summary_stdout(const QsUiSummaryRow *const restrict rows, const size_t count)
+{
+	if (!rows || count == 0)
+		return;
+
+	size_t w_bm = strlen("benchmark");
+	size_t w_ds = strlen("dataset");
+	size_t w_var = strlen("variant");
+	size_t w_cfg = strlen("config");
+
+	for (size_t i = 0; i < count; i++) {
+		const size_t lb = strlen(rows[i].benchmark);
+		const size_t ld = strlen(rows[i].dataset);
+		const size_t lv = strlen(rows[i].variant);
+		char cfg_buf[128];
+		const int lc = snprintf(cfg_buf, sizeof(cfg_buf), "%s/%s/M%zu/%s/%s/%zut", rows[i].partition, rows[i].pivot, rows[i].cutoff, rows[i].small_sort,
+					rows[i].execution, rows[i].threads);
+		if (lb > w_bm)
+			w_bm = lb;
+		if (ld > w_ds)
+			w_ds = ld;
+		if (lv > w_var)
+			w_var = lv;
+		if (lc > 0 && (size_t)lc > w_cfg)
+			w_cfg = (size_t)lc;
+	}
+
+	printf("\n%-*s, %-*s, %-*s, %-*s, %10s, %4s, %2s, %3s, %5s, %11s, %10s, %10s, %10s, %10s, %10s, %10s, %12s, %12s, %5s, %7s, %10s, %16s\n", (int)w_bm,
+	       "benchmark", (int)w_ds, "dataset", (int)w_var, "variant", (int)w_cfg, "config", "n", "reps", "ok", "dep", "max_d", "mean_ms", "stddev_ms",
+	       "min_ms", "max_ms", "comps", "swaps", "moves", "cycles", "instrs", "ipc", "brmiss%", "l1d_miss", "jit_hash");
+
+	for (size_t i = 0; i < count; i++) {
+		const QsUiSummaryRow *const r = &rows[i];
+		char cfg_buf[128];
+		snprintf(cfg_buf, sizeof(cfg_buf), "%s/%s/M%zu/%s/%s/%zut", r->partition, r->pivot, r->cutoff, r->small_sort, r->execution, r->threads);
+		printf("%-*s, %-*s, %-*s, %-*s, %10zu, %4zu, %2d, %3d, %5llu, %11.4f, %10.4f, %10.4f, %10.4f, %10llu, %10llu, %10llu, %12.0f, %12.0f, %5.2f, %6.2f%%, %10.0f, %016llx\n",
+		       (int)w_bm, r->benchmark, (int)w_ds, r->dataset, (int)w_var, r->variant, (int)w_cfg, cfg_buf, r->n, r->repetitions, r->sorted_ok ? 1 : 0,
+		       r->depth_exceeded ? 1 : 0, (unsigned long long)r->max_depth, r->mean_ns / 1e6, r->stddev_ns / 1e6, r->min_ns / 1e6, r->max_ns / 1e6,
+		       (unsigned long long)r->comparisons, (unsigned long long)r->swaps, (unsigned long long)r->moves, r->mean_cycles, r->mean_instructions,
+		       r->ipc, r->branch_miss_pct, r->mean_l1d_misses, (unsigned long long)r->jit_hash);
+	}
+	fflush(stdout);
+}
 
 static void
 print_usage(const char *const restrict prog)
@@ -97,6 +170,7 @@ print_usage(const char *const restrict prog)
 	fprintf(stderr,
 		"Usage: %s [options] <simulation.qs> [more.qs ...]\n"
 		"Options:\n"
+		"  --summary, -S        Show interactive TUI summary (or formatted stdout table) at end\n"
 		"  --no-tui             Force fallback to stderr progress bar\n"
 		"  --headless, -q       Disable interactive progress UI\n"
 		"  --no-jit             Use static built-in kernels even with custom flags\n"
@@ -119,7 +193,7 @@ print_usage(const char *const restrict prog)
  */
 static int
 run_simulation_file(const char *const restrict sim_path, const CliArgs *const restrict cli, const QsHostInfo *const restrict host_info,
-		    QsJitCache *const restrict jit_cache, QsUi *const restrict ui)
+		    QsJitCache *const restrict jit_cache, QsUi *const restrict ui, QsSummaryList *const restrict summary_out)
 {
 	QsSimPlan *const restrict plan = calloc(1, sizeof(*plan));
 	if (!plan)
@@ -402,6 +476,41 @@ run_simulation_file(const char *const restrict sim_path, const CliArgs *const re
 							sum_llc / (double)reps, (unsigned long long)mod->key_hash);
 						fflush(csv_fp);
 					}
+
+					if (summary_out) {
+						QsUiSummaryRow row = { 0 };
+						snprintf(row.benchmark, sizeof(row.benchmark), "%s", bm->name);
+						snprintf(row.dataset, sizeof(row.dataset), "%s", ds->name);
+						snprintf(row.variant, sizeof(row.variant), "%s", var->name);
+						snprintf(row.partition, sizeof(row.partition), "%s", qs_partition_name(cfg.partition));
+						snprintf(row.pivot, sizeof(row.pivot), "%s", qs_pivot_name(cfg.pivot));
+						snprintf(row.small_sort, sizeof(row.small_sort), "%s", qs_small_sort_name(cfg.small_sort));
+						snprintf(row.execution, sizeof(row.execution), "%s", qs_exec_mode_name(cfg.exec_mode));
+						row.cutoff = cfg.cutoff;
+						row.threads = threads;
+						row.n = n;
+						row.repetitions = reps;
+						row.sorted_ok = all_sorted;
+						row.depth_exceeded = any_depth_exceeded;
+						row.max_depth = max_depth_obs;
+						row.comparisons = total_cmp / reps;
+						row.swaps = total_swp / reps;
+						row.moves = total_mov / reps;
+						row.mean_ns = mean_ns;
+						row.stddev_ns = stddev_ns;
+						row.min_ns = min_ns;
+						row.max_ns = max_ns;
+						row.mean_cycles = mean_cyc;
+						row.mean_instructions = mean_ins;
+						row.ipc = ipc;
+						row.mean_branches = mean_br;
+						row.mean_branch_misses = mean_bm;
+						row.branch_miss_pct = bm_pct;
+						row.mean_l1d_misses = sum_l1d / (double)reps;
+						row.mean_llc_misses = sum_llc / (double)reps;
+						row.jit_hash = mod->key_hash;
+						summary_list_push(summary_out, &row);
+					}
 				}
 
 				for (size_t r = 0; r < reps; r++)
@@ -441,6 +550,8 @@ main(const int argc, char **const restrict argv)
 		const char *const arg = argv[i];
 		if (strcmp(arg, "--no-tui") == 0) {
 			cli.no_tui = true;
+		} else if (strcmp(arg, "--summary") == 0 || strcmp(arg, "-S") == 0) {
+			cli.summary = true;
 		} else if (strcmp(arg, "--headless") == 0 || strcmp(arg, "-q") == 0) {
 			cli.headless = true;
 		} else if (strcmp(arg, "--no-jit") == 0) {
@@ -495,15 +606,25 @@ main(const int argc, char **const restrict argv)
 
 	QsUi *const restrict ui = (!cli.headless && !cli.dry_run) ? qs_ui_create(0, !cli.no_tui, nullptr) : nullptr;
 
+	QsSummaryList summary = { 0 };
+	QsSummaryList *const summary_ptr = (cli.summary && !cli.dry_run) ? &summary : nullptr;
+
 	int status = EXIT_SUCCESS;
 	for (size_t i = 0; i < cli.n_files; i++)
-		if (run_simulation_file(cli.files[i], &cli, &host_info, jit_cache, ui) != 0)
+		if (run_simulation_file(cli.files[i], &cli, &host_info, jit_cache, ui, summary_ptr) != 0)
 			status = EXIT_FAILURE;
 
+	bool shown_in_tui = false;
 	if (ui) {
 		qs_ui_finish(ui, "done");
+		if (cli.summary && summary.count > 0)
+			shown_in_tui = qs_ui_show_summary(ui, summary.rows, summary.count);
 		qs_ui_destroy(ui);
 	}
+	if (cli.summary && summary.count > 0 && !shown_in_tui)
+		print_summary_stdout(summary.rows, summary.count);
+
+	free(summary.rows);
 	qs_jit_cache_destroy(jit_cache);
 	free(files);
 	return status;

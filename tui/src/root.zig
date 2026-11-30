@@ -13,11 +13,12 @@
 //!    frames (`\x1b[?2026h...\x1b[?2026l`) to the alternate screen (`\x1b[?1049h`).
 
 const std = @import("std");
+const summary_ui = @import("summary.zig");
 
 // ---------------------------------------------------------------------------
 // Catppuccin Mocha RGB Palette
 // ---------------------------------------------------------------------------
-const Color = struct {
+pub const Color = struct {
     r: u8,
     g: u8,
     b: u8,
@@ -58,9 +59,9 @@ const Color = struct {
     }
 };
 
-const SPINNER_CPS = [_]u21{ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' };
-const H_BLOCKS = [_]u21{ ' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█' };
-const SPARK_CPS = [_]u21{ '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█' };
+pub const SPINNER_CPS = [_]u21{ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' };
+pub const H_BLOCKS = [_]u21{ ' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█' };
+pub const SPARK_CPS = [_]u21{ '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█' };
 
 // ---------------------------------------------------------------------------
 // C ABI Mirror of `QsUiTelemetry` in `include/ui.h`
@@ -103,14 +104,14 @@ const Winsize = extern struct {
 extern "c" fn clock_gettime(clk_id: c_int, tp: *Timespec) c_int;
 extern "c" fn nanosleep(req: *const Timespec, rem: ?*Timespec) c_int;
 extern "c" fn ioctl(fd: c_int, request: c_ulong, ...) c_int;
-extern "c" fn isatty(fd: c_int) c_int;
+pub extern "c" fn isatty(fd: c_int) c_int;
 extern "c" fn sysconf(name: c_int) c_long;
 extern "c" fn pthread_mutex_init(mutex: *std.c.pthread_mutex_t, attr: ?*const anyopaque) c_int;
 extern "c" fn pthread_mutex_destroy(mutex: *std.c.pthread_mutex_t) c_int;
 extern "c" fn pthread_mutex_lock(mutex: *std.c.pthread_mutex_t) c_int;
 extern "c" fn pthread_mutex_unlock(mutex: *std.c.pthread_mutex_t) c_int;
 
-fn getMonotonicNs() u64 {
+pub fn getMonotonicNs() u64 {
     var ts: Timespec = undefined;
     _ = clock_gettime(1, &ts); // CLOCK_MONOTONIC
     const sec: i64 = @intCast(ts.sec);
@@ -119,7 +120,7 @@ fn getMonotonicNs() u64 {
     return if (total < 0) 0 else @intCast(total);
 }
 
-fn sleepMs(ms: u32) void {
+pub fn sleepMs(ms: u32) void {
     const req = Timespec{
         .sec = @intCast(ms / 1000),
         .nsec = @intCast((ms % 1000) * 1_000_000),
@@ -127,7 +128,7 @@ fn sleepMs(ms: u32) void {
     _ = nanosleep(&req, null);
 }
 
-fn getTermSize() struct { w: usize, h: usize } {
+pub fn getTermSize() struct { w: usize, h: usize } {
     var ws: Winsize = undefined;
     if (ioctl(2, 0x5413, &ws) == 0 or ioctl(1, 0x5413, &ws) == 0 or ioctl(0, 0x5413, &ws) == 0) {
         const w: usize = @intCast(@max(@as(u16, 60), @min(@as(u16, 260), ws.ws_col)));
@@ -170,7 +171,7 @@ const MAX_W = 260;
 const MAX_H = 100;
 const MAX_CELLS = MAX_W * MAX_H;
 
-const Screen = struct {
+pub const Screen = struct {
     w: usize = 0,
     h: usize = 0,
     front: []Cell,
@@ -401,14 +402,14 @@ const Screen = struct {
     }
 };
 
-fn utf8Len(s: []const u8) usize {
+pub fn utf8Len(s: []const u8) usize {
     return std.unicode.utf8CountCodepoints(s) catch s.len;
 }
 
 // ---------------------------------------------------------------------------
 // Formatting Helpers (pt-BR friendly numbers & time)
 // ---------------------------------------------------------------------------
-fn fmtDurationNs(buf: []u8, ns: f64) []const u8 {
+pub fn fmtDurationNs(buf: []u8, ns: f64) []const u8 {
     if (ns <= 0.0) return "—";
     if (ns < 1_000.0) return std.fmt.bufPrint(buf, "{d:.0} ns", .{ns}) catch "—";
     if (ns < 1_000_000.0) return std.fmt.bufPrint(buf, "{d:.1} us", .{ns / 1_000.0}) catch "—";
@@ -416,7 +417,7 @@ fn fmtDurationNs(buf: []u8, ns: f64) []const u8 {
     return std.fmt.bufPrint(buf, "{d:.3} s", .{ns / 1_000_000_000.0}) catch "—";
 }
 
-fn fmtClock(buf: []u8, secs_f: f64) []const u8 {
+pub fn fmtClock(buf: []u8, secs_f: f64) []const u8 {
     const clamped = @max(@as(f64, 0.0), secs_f);
     const total_s: u64 = @intFromFloat(@floor(clamped));
     const mins = total_s / 60;
@@ -425,7 +426,7 @@ fn fmtClock(buf: []u8, secs_f: f64) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>2}:{d:0>2}.{d}", .{ mins, secs, tenths }) catch "00:00.0";
 }
 
-fn fmtGroupedU64(buf: []u8, val: u64) []const u8 {
+pub fn fmtGroupedU64(buf: []u8, val: u64) []const u8 {
     var raw: [32]u8 = undefined;
     const digits = std.fmt.bufPrint(&raw, "{d}", .{val}) catch return "0";
     var out_i: usize = 0;
@@ -523,14 +524,14 @@ const SharedState = struct {
 // ---------------------------------------------------------------------------
 // Non-Blocking SGR Mouse State (Render-Thread Owned — Zero Lock Contention)
 // ---------------------------------------------------------------------------
-const TRAIL_LEN = 18;
-const TrailPt = struct {
+pub const TRAIL_LEN = 18;
+pub const TrailPt = struct {
     x: f32 = 0.0,
     y: f32 = 0.0,
     t: f32 = -10.0,
 };
 
-const MouseState = struct {
+pub const MouseState = struct {
     x: f32 = 0.0,
     y: f32 = 0.0,
     active: bool = false,
@@ -627,7 +628,7 @@ const MouseState = struct {
 // ---------------------------------------------------------------------------
 // Dashboard Renderer (Catppuccin Mocha · Lively Activity & Mouse Reactivity)
 // ---------------------------------------------------------------------------
-fn sampleBg(x: usize, y: usize, w: usize, h: usize, time_s: f32, mouse: *const MouseState) Color {
+pub fn sampleBg(x: usize, y: usize, w: usize, h: usize, time_s: f32, mouse: *const MouseState) Color {
     const nx: f32 = if (w > 1) @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(w - 1)) else 0.5;
     const ny: f32 = if (h > 1) @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(h - 1)) else 0.5;
     const w1 = @sin(nx * 5.2 + time_s * 0.95 + @cos(ny * 3.6 - time_s * 0.62));
@@ -1373,6 +1374,22 @@ export fn qs_tui_finish(ctx_ptr: ?*anyopaque, summary: ?[*:0]const u8) callconv(
         ctx.state.summary_len = n;
     }
     _ = pthread_mutex_unlock(&ctx.mutex);
+}
+
+export fn qs_tui_summary(ctx_ptr: ?*anyopaque, rows_ptr: ?[*]const summary_ui.QsUiSummaryRow, count: usize) callconv(.c) bool {
+    const ctx: *QsTuiContext = @ptrCast(@alignCast(ctx_ptr orelse return false));
+    const ptr = rows_ptr orelse return false;
+    if (count == 0 or ctx.quiet or !ctx.interactive or isatty(0) == 0) return false;
+
+    // Stop the background progress render thread cleanly before taking ownership of the alternate screen
+    ctx.stop_flag.store(true, .release);
+    if (ctx.thread) |th| {
+        th.join();
+        ctx.thread = null;
+    }
+
+    summary_ui.runInteractive(ctx.alloc, ptr[0..count], ctx.mouse_enabled);
+    return true;
 }
 
 export fn qs_tui_destroy(ctx_ptr: ?*anyopaque) callconv(.c) void {

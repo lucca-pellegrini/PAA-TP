@@ -43,6 +43,7 @@ typedef struct {
 	log_fn log; ///< Símbolo de registro de log do plugin
 	finish_fn finish; ///< Símbolo de resumo final do plugin
 	destroy_fn destroy; ///< Símbolo de liberação do contexto do plugin
+	summary_fn summary; ///< Símbolo opcional do explorador interativo de resultados
 } QsTuiImpl;
 
 static void *
@@ -186,6 +187,7 @@ try_load_tui(const size_t total_steps, const char *const restrict so_path, const
 	*(void **)(&tui->log) = resolve_sym(handle, "qs_tui_log", "log_fn");
 	*(void **)(&tui->finish) = resolve_sym(handle, "qs_tui_finish", "finish_fn");
 	*(void **)(&tui->destroy) = resolve_sym(handle, "qs_tui_destroy", "destroy_fn");
+	*(void **)(&tui->summary) = resolve_sym(handle, "qs_tui_summary", "summary_fn");
 
 	if (tui->init == nullptr || tui->update == nullptr || tui->log == nullptr || tui->finish == nullptr || tui->destroy == nullptr) {
 		const char *const dl_err = dlerror();
@@ -297,6 +299,17 @@ qs_ui_finish(QsUi *const restrict ui, const char *const restrict summary)
 {
 	if (ui != nullptr && ui->finish != nullptr)
 		ui->finish(ui->impl, summary);
+}
+
+bool
+qs_ui_show_summary(QsUi *const restrict ui, const QsUiSummaryRow *const restrict rows, const size_t count)
+{
+	if (ui == nullptr || ui->backend != QS_UI_BACKEND_TUI || ui->impl == nullptr || rows == nullptr || count == 0)
+		return false;
+	const QsTuiImpl *const restrict tui = ui->impl;
+	if (tui->summary == nullptr || tui->ctx == nullptr)
+		return false;
+	return tui->summary(tui->ctx, rows, count);
 }
 
 void

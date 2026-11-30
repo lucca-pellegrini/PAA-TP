@@ -10,6 +10,13 @@ depends = ["build:gen"]
 tools = { "conda:make" = "4.4.1", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3", "conda:lld" = "23.1.5", "conda:llvm" = "23.1.5" }
 run = "make all"
 
+[tasks.qs]
+description = "Run ./quicksort --summary (interactive TUI summary explorer or formatted stdout fallback)"
+depends = ["build", "tui"]
+raw_args = true
+raw = true
+run = "./quicksort --summary"
+
 [tasks."build:demo-bridge"]
 description = "Build C shared library build/libqs_demo_bridge.so for OpenTUI"
 depends = ["build:gen"]
