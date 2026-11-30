@@ -21,6 +21,7 @@ run = "make demo-bridge"
 description = "Run canonical report benchmarks, sysinfo, assembly dumps, and macros.awk"
 depends = ["build", "tui"]
 tools = { "conda:make" = "4.4.1", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3", "conda:lld" = "23.1.5", "conda:awk" = "20261106" }
+raw = true
 hide = true
 run = "make report-data"
 
