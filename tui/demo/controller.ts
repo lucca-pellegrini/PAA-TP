@@ -133,12 +133,25 @@ export class DemoController {
 			playDir: 1,
 			speedOpsPerSec: SPEED_LADDER[this.speedIdx]!,
 			fps: 60,
+			animTime: 0,
+			mouse: {
+				x: -1,
+				y: -1,
+				active: false,
+				draggingScrubber: false,
+				clickX: -1,
+				clickY: -1,
+				clickTime: -10,
+			},
 			players: [],
 			finishOrder: [],
 			statusMessage: `Loaded ${plan.path} (${plan.datasets.length} datasets, ${plan.variants.length} variants)`,
 			nativeBenchRunning: false,
 			showHelp: false,
 			scrubberRect: { x: 0, y: 0, w: 0 },
+			headerModeRect: { x: 0, y: 0, w: 0 },
+			headerPlayRect: { x: 0, y: 0, w: 0 },
+			inspectorVariantRects: [],
 			raceCellRects: [],
 		};
 
@@ -154,6 +167,10 @@ export class DemoController {
 					this.handleMouse(ev),
 				onMouseDrag: (ev: MouseEvent) =>
 					this.handleMouse(ev),
+				onMouseUp: (ev: MouseEvent) =>
+					this.handleMouse(ev),
+				onMouseMove: (ev: MouseEvent) =>
+					this.handleMouseMove(ev),
 			},
 			this.state,
 		);
@@ -281,6 +298,8 @@ export class DemoController {
 
 	private onFrame(deltaMs: number): void {
 		if (this.destroyed) return;
+		const clampedDelta = Math.min(Math.max(deltaMs, 0), 100);
+		this.state.animTime += clampedDelta / 1000;
 		if (deltaMs > 0 && deltaMs < 1000) {
 			const instFps = 1000 / deltaMs;
 			this.fpsSmooth =
@@ -288,7 +307,6 @@ export class DemoController {
 			this.state.fps = this.fpsSmooth;
 		}
 		if (this.state.playing && this.state.players.length > 0) {
-			const clampedDelta = Math.min(deltaMs, 100);
 			this.stepBudget +=
 				(clampedDelta / 1000) *
 				this.state.speedOpsPerSec;
@@ -369,8 +387,34 @@ export class DemoController {
 		this.canvas.updateState(this.state);
 	}
 
+	handleMouseMove(ev: MouseEvent): void {
+		this.state.mouse.x = ev.x;
+		this.state.mouse.y = ev.y;
+		this.state.mouse.active = true;
+		this.canvas.updateState(this.state);
+	}
+
 	handleMouse(ev: MouseEvent): void {
+		this.state.mouse.x = ev.x;
+		this.state.mouse.y = ev.y;
+		this.state.mouse.active = true;
+
+		if (ev.type === "up") {
+			if (this.state.mouse.draggingScrubber) {
+				this.state.mouse.draggingScrubber = false;
+				this.canvas.updateState(this.state);
+			}
+			return;
+		}
+
 		if (ev.type !== "down" && ev.type !== "drag") return;
+
+		if (ev.type === "down") {
+			this.state.mouse.clickX = ev.x;
+			this.state.mouse.clickY = ev.y;
+			this.state.mouse.clickTime = this.state.animTime;
+		}
+
 		if (this.state.showHelp) {
 			if (ev.type === "down") {
 				this.state.showHelp = false;
@@ -378,19 +422,104 @@ export class DemoController {
 			}
 			return;
 		}
+
+		// Header quick-toggle pills (SINGLE/RACE and PLAY/PAUSE)
+		if (ev.type === "down") {
+			const hm = this.state.headerModeRect;
+			if (
+				hm.w > 0 &&
+				ev.y === hm.y &&
+				ev.x >= hm.x &&
+				ev.x < hm.x + hm.w
+			) {
+				this.state.mode =
+					this.state.mode === "single"
+						? "race"
+						: "single";
+				if (this.state.mode === "race") {
+					const cur =
+						this.state.players[
+							this.state.variantIdx
+						]?.step ?? 0;
+					this.seekAll(cur);
+				}
+				this.state.statusMessage =
+					this.state.mode === "race"
+						? "Side-by-side Race view"
+						: "Single-variant Deep Dive view";
+				this.canvas.updateState(this.state);
+				return;
+			}
+			const hp = this.state.headerPlayRect;
+			if (
+				hp.w > 0 &&
+				ev.y === hp.y &&
+				ev.x >= hp.x &&
+				ev.x < hp.x + hp.w
+			) {
+				const cur = this.getCurrentStep();
+				const max = this.getMaxSteps();
+				if (!this.state.playing) {
+					if (
+						this.state.playDir === 1 &&
+						cur >= max
+					)
+						this.seekAll(0);
+					if (
+						this.state.playDir === -1 &&
+						cur <= 0
+					)
+						this.seekAll(max);
+				}
+				this.state.playing = !this.state.playing;
+				this.stepBudget = 0;
+				this.canvas.updateState(this.state);
+				return;
+			}
+		}
+
+		// Timeline scrubber click & drag (retains capture while dragging)
 		const sc = this.state.scrubberRect;
-		if (
+		const onScrubber =
 			sc.w > 0 &&
 			ev.y === sc.y &&
 			ev.x >= sc.x &&
-			ev.x < sc.x + sc.w
+			ev.x < sc.x + sc.w;
+		if (
+			onScrubber ||
+			(ev.type === "drag" &&
+				this.state.mouse.draggingScrubber &&
+				sc.w > 0)
 		) {
-			const ratio = (ev.x - sc.x) / Math.max(1, sc.w - 1);
+			this.state.mouse.draggingScrubber = true;
+			const clampedX = Math.max(
+				sc.x,
+				Math.min(sc.x + sc.w - 1, ev.x),
+			);
+			const ratio =
+				(clampedX - sc.x) / Math.max(1, sc.w - 1);
 			const target = Math.round(ratio * this.getMaxSteps());
 			this.state.playing = false;
 			this.seekAll(target);
 			return;
 		}
+
+		// Inspector variant list click in Single mode
+		if (ev.type === "down" && this.state.mode === "single") {
+			for (const row of this.state.inspectorVariantRects) {
+				if (
+					ev.y === row.y &&
+					ev.x >= row.x &&
+					ev.x < row.x + row.w
+				) {
+					this.state.variantIdx = row.variantIdx;
+					this.state.statusMessage = `Selected variant #${row.variantIdx + 1}: ${this.state.players[row.variantIdx]?.trace.variant.name ?? ""}`;
+					this.canvas.updateState(this.state);
+					return;
+				}
+			}
+		}
+
 		if (ev.type === "down" && this.state.mode === "race") {
 			for (const cell of this.state.raceCellRects) {
 				if (
@@ -413,6 +542,10 @@ export class DemoController {
 					return;
 				}
 			}
+		}
+
+		if (ev.type === "down") {
+			this.canvas.updateState(this.state);
 		}
 	}
 

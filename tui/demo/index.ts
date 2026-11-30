@@ -122,6 +122,7 @@ async function main(): Promise<void> {
 		targetFps: 60,
 		maxFps: 60,
 		useMouse: true,
+		enableMouseMovement: true,
 		screenMode: "alternate-screen",
 		backgroundColor: "#1e1e2e",
 	});

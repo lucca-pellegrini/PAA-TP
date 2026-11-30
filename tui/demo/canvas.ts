@@ -54,9 +54,20 @@ const WORKER_COLORS = [
 ];
 const VBLOCKS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 const HBLOCKS = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
+const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 export type ViewMode = "single" | "race";
 export type PlayDir = 1 | -1;
+
+export interface DemoMouseState {
+	x: number;
+	y: number;
+	active: boolean;
+	draggingScrubber: boolean;
+	clickX: number;
+	clickY: number;
+	clickTime: number;
+}
 
 export interface DemoState {
 	plan: DemoPlan;
@@ -70,12 +81,22 @@ export interface DemoState {
 	playDir: PlayDir;
 	speedOpsPerSec: number;
 	fps: number;
+	animTime: number;
+	mouse: DemoMouseState;
 	players: TracePlayer[];
 	finishOrder: number[];
 	statusMessage: string;
 	nativeBenchRunning: boolean;
 	showHelp: boolean;
 	scrubberRect: { x: number; y: number; w: number };
+	headerModeRect: { x: number; y: number; w: number };
+	headerPlayRect: { x: number; y: number; w: number };
+	inspectorVariantRects: Array<{
+		x: number;
+		y: number;
+		w: number;
+		variantIdx: number;
+	}>;
 	raceCellRects: Array<{
 		x: number;
 		y: number;
@@ -83,6 +104,67 @@ export interface DemoState {
 		h: number;
 		variantIdx: number;
 	}>;
+}
+
+function clamp01(v: number): number {
+	return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function lerpRgba(a: RGBA, b: RGBA, t: number): RGBA {
+	const u = clamp01(t);
+	return RGBA.fromValues(
+		a.r + (b.r - a.r) * u,
+		a.g + (b.g - a.g) * u,
+		a.b + (b.b - a.b) * u,
+		1,
+	);
+}
+
+/**
+ * Unobtrusive ambient background tint for bar-chart cells:
+ * blends a soft mouse aura and a brief expanding click ripple into the existing
+ * cell background without ever overwriting text or taking extra screen space.
+ */
+function ambientCellBg(
+	baseBg: RGBA,
+	cx: number,
+	cy: number,
+	st: DemoState,
+): RGBA {
+	let tint = 0;
+	let tintCol = C.blue;
+
+	if (st.mouse.active) {
+		const dx = cx - st.mouse.x;
+		const dy = (cy - st.mouse.y) * 2.0; // aspect ratio correction
+		const d2 = dx * dx + dy * dy;
+		if (d2 < 81) {
+			const aura = Math.exp(-d2 / 24) * 0.14;
+			if (aura > tint) {
+				tint = aura;
+				tintCol = C.sapphire;
+			}
+		}
+	}
+
+	const age = st.animTime - st.mouse.clickTime;
+	if (age >= 0 && age < 0.55) {
+		const dx = cx - st.mouse.clickX;
+		const dy = (cy - st.mouse.clickY) * 2.0;
+		const dist = Math.sqrt(dx * dx + dy * dy);
+		const ringR = age * 46;
+		const ringDiff = Math.abs(dist - ringR);
+		if (ringDiff < 2.6) {
+			const wave =
+				(1 - ringDiff / 2.6) * (1 - age / 0.55) * 0.28;
+			if (wave > tint) {
+				tint = wave;
+				tintCol = C.lavender;
+			}
+		}
+	}
+
+	return tint > 0.01 ? lerpRgba(baseBg, tintCol, tint) : baseBg;
 }
 
 function trunc(s: string, maxLen: number): string {
@@ -158,17 +240,33 @@ function drawProgressBar(
 	fillFg: RGBA,
 	trackFg: RGBA,
 	bg: RGBA,
+	fillEndFg?: RGBA,
+	shimmerTime = -1,
 ): void {
 	if (w <= 0 || y < 0 || y >= buf.height) return;
 	const r = Math.max(0, Math.min(1, ratio));
 	const eighths = Math.round(r * w * 8);
 	const full = Math.floor(eighths / 8);
 	const rem = eighths % 8;
+	const shimmerPos =
+		shimmerTime >= 0 && full > 2
+			? ((shimmerTime * 1.4) % 1.35) * full - 1.5
+			: -100;
 	for (let dx = 0; dx < w; dx++) {
-		if (dx < full) {
-			buf.setCell(x + dx, y, "█", fillFg, bg);
-		} else if (dx === full && rem > 0) {
-			buf.setCell(x + dx, y, HBLOCKS[rem]!, fillFg, bg);
+		if (dx < full || (dx === full && rem > 0)) {
+			const gradT = w > 1 ? dx / (w - 1) : 0;
+			let col = fillEndFg
+				? lerpRgba(fillFg, fillEndFg, gradT)
+				: fillFg;
+			if (shimmerPos > -50) {
+				const dist = Math.abs(dx - shimmerPos);
+				if (dist < 3.0) {
+					const glow = (1 - dist / 3.0) * 0.48;
+					col = lerpRgba(col, C.bright, glow);
+				}
+			}
+			const ch = dx < full ? "█" : HBLOCKS[rem]!;
+			buf.setCell(x + dx, y, ch, col, bg);
 		} else {
 			buf.setCell(x + dx, y, "░", trackFg, bg);
 		}
@@ -233,6 +331,7 @@ function drawBars(
 	h: number,
 	player: TracePlayer,
 	showRuler: boolean,
+	st: DemoState,
 ): void {
 	if (w <= 0 || h <= 0) return;
 	const trace: VariantTrace = player.trace;
@@ -282,6 +381,24 @@ function drawBars(
 		return startX + Math.min(w - 1, Math.floor((idx * w) / n));
 	};
 
+	// Detect hovered bar column in Single view (zero extra space: readout sits on ruler row)
+	let hoverCol = -1;
+	let hoverInfo = "";
+	if (
+		showRuler &&
+		st.mouse.active &&
+		!st.showHelp &&
+		st.mouse.y >= y &&
+		st.mouse.y < y + barH &&
+		st.mouse.x >= startX &&
+		st.mouse.x < startX + totalCols
+	) {
+		hoverCol =
+			w >= n
+				? Math.floor((st.mouse.x - startX) / colWidth)
+				: st.mouse.x - startX;
+	}
+
 	const colsCount = w >= n ? n : w;
 	for (let c = 0; c < colsCount; c++) {
 		let repIdx: number;
@@ -319,12 +436,17 @@ function drawBars(
 			if (workerMap) workerId = workerMap[repIdx]!;
 		}
 
+		const isHoveredCol = c === hoverCol;
+		if (isHoveredCol) {
+			hoverInfo = ` arr[${repIdx}] = ${val} `;
+		}
+
 		const norm = (val - trace.minVal) / span;
 		const subH = Math.max(
 			1,
 			Math.round(norm * (totalSubRows - 1)) + 1,
 		);
-		const fg = pickBarColor(
+		let fg = pickBarColor(
 			repIdx,
 			norm,
 			ev,
@@ -332,7 +454,14 @@ function drawBars(
 			isParallel,
 			workerId,
 		);
-		const bg = inRange ? C.rangeTint : C.base;
+		if (isHoveredCol) {
+			fg = lerpRgba(fg, C.bright, 0.35);
+		}
+		const baseBg = isHoveredCol
+			? C.surface0
+			: inRange
+				? C.rangeTint
+				: C.base;
 
 		const bx = w >= n ? startX + c * colWidth : startX + c;
 		const bw = w >= n ? colWidth : 1;
@@ -345,16 +474,13 @@ function drawBars(
 				Math.min(8, subH - rowBottomSub),
 			);
 			const ch = VBLOCKS[fill]!;
+			const cy = y + row;
 			for (let dx = 0; dx < bw; dx++) {
 				// Leave a hairline gap between wide bars (>=3 cols) for crisp visual separation
 				const isGap = bw >= 3 && dx === bw - 1;
-				buf.setCell(
-					bx + dx,
-					y + row,
-					isGap ? " " : ch,
-					fg,
-					bg,
-				);
+				const cx = bx + dx;
+				const bg = ambientCellBg(baseBg, cx, cy, st);
+				buf.setCell(cx, cy, isGap ? " " : ch, fg, bg);
 			}
 		}
 	}
@@ -437,6 +563,27 @@ function drawBars(
 				C.mantle,
 			);
 		}
+		if (hoverInfo.length > 0 && w > hoverInfo.length + 2) {
+			// Show hovered bar pointer on ruler + right-aligned live value pill
+			const hx =
+				w >= n
+					? startX +
+						hoverCol * colWidth +
+						Math.floor(colWidth / 2)
+					: startX + hoverCol;
+			if (hx >= x && hx < x + w - hoverInfo.length - 1) {
+				buf.setCell(hx, ry, "▲", C.lavender, C.mantle);
+			}
+			drawTextClamped(
+				buf,
+				hoverInfo,
+				x + w - hoverInfo.length,
+				ry,
+				hoverInfo.length,
+				C.lavender,
+				C.surface0,
+			);
+		}
 	}
 }
 
@@ -473,6 +620,7 @@ export class DemoCanvasRenderable extends Renderable {
 
 		buffer.fillRect(x0, y0, w, h, C.base);
 		this.state.raceCellRects = [];
+		this.state.inspectorVariantRects = [];
 
 		// Row 0: Top status bar
 		this.renderHeader(buffer, x0, y0, w);
@@ -512,6 +660,8 @@ export class DemoCanvasRenderable extends Renderable {
 			st.plan.path.split("/").pop() ?? st.plan.path;
 
 		let cx = x + 1;
+		const brandPulse = 0.5 + 0.5 * Math.sin(st.animTime * 2.6);
+		const brandCol = lerpRgba(C.mauve, C.lavender, brandPulse);
 		const brand = "◆ QUICKSORT LAB ";
 		drawTextClamped(
 			buf,
@@ -519,13 +669,27 @@ export class DemoCanvasRenderable extends Renderable {
 			cx,
 			y,
 			w - (cx - x),
-			C.mauve,
+			brandCol,
 			C.crust,
 		);
 		cx += brand.length;
 
 		const modeBadge = st.mode === "single" ? " SINGLE " : " RACE ";
-		const modeBg = st.mode === "single" ? C.blue : C.peach;
+		this.state.headerModeRect = {
+			x: cx,
+			y,
+			w: modeBadge.length,
+		};
+		const modeHover =
+			st.mouse.active &&
+			!st.showHelp &&
+			st.mouse.y === y &&
+			st.mouse.x >= cx &&
+			st.mouse.x < cx + modeBadge.length;
+		const baseModeBg = st.mode === "single" ? C.blue : C.peach;
+		const modeBg = modeHover
+			? lerpRgba(baseModeBg, C.bright, 0.25)
+			: baseModeBg;
 		drawTextClamped(
 			buf,
 			modeBadge,
@@ -540,15 +704,30 @@ export class DemoCanvasRenderable extends Renderable {
 		const allDone =
 			st.players.length > 0 &&
 			st.players.every((p) => p.isDone);
+		const spin =
+			SPINNER[
+				Math.floor(st.animTime * 10) % SPINNER.length
+			]!;
 		const playBadge =
 			allDone && st.playDir === 1
 				? " ✓ DONE "
 				: st.playing
 					? st.playDir === 1
-						? " ▶ PLAY "
-						: " ◀ REW "
+						? ` ${spin} PLAY `
+						: ` ${spin} REW `
 					: " ⏸ PAUSE ";
-		const playBg =
+		this.state.headerPlayRect = {
+			x: cx,
+			y,
+			w: playBadge.length,
+		};
+		const playHover =
+			st.mouse.active &&
+			!st.showHelp &&
+			st.mouse.y === y &&
+			st.mouse.x >= cx &&
+			st.mouse.x < cx + playBadge.length;
+		const basePlayBg =
 			allDone && st.playDir === 1
 				? C.green
 				: st.playing
@@ -556,6 +735,9 @@ export class DemoCanvasRenderable extends Renderable {
 						? C.teal
 						: C.yellow
 					: C.surface1;
+		const playBg = playHover
+			? lerpRgba(basePlayBg, C.bright, 0.25)
+			: basePlayBg;
 		const playFg =
 			st.playing || (allDone && st.playDir === 1)
 				? C.crust
@@ -694,7 +876,7 @@ export class DemoCanvasRenderable extends Renderable {
 				: 0;
 		const chartH = stackH > 0 ? innerH - stackH - 1 : innerH;
 
-		drawBars(buf, x + 1, y + 1, innerW, chartH, player, true);
+		drawBars(buf, x + 1, y + 1, innerW, chartH, player, true, st);
 
 		if (stackH > 0) {
 			const divY = y + 1 + chartH;
@@ -826,12 +1008,35 @@ export class DemoCanvasRenderable extends Renderable {
 				color,
 				C.mantle,
 			);
+			const isActiveBar =
+				r === visible.length - 1 &&
+				iv.phase !== "queued" &&
+				this.state.playing;
+			const spanLen = c1 - c0 + 1;
+			const pulsePos =
+				isActiveBar && spanLen > 2
+					? c0 +
+						((this.state.animTime * 1.8) %
+							1.2) *
+							spanLen
+					: -100;
 			for (let cx = c0; cx <= c1; cx++) {
+				let cellCol = color;
+				if (pulsePos > -50) {
+					const dist = Math.abs(cx - pulsePos);
+					if (dist < 2.5) {
+						cellCol = lerpRgba(
+							color,
+							C.bright,
+							(1 - dist / 2.5) * 0.5,
+						);
+					}
+				}
 				buf.setCell(
 					barX + cx,
 					ry,
 					iv.phase === "queued" ? "▒" : "━",
-					color,
+					cellCol,
 					C.mantle,
 				);
 			}
@@ -872,9 +1077,27 @@ export class DemoCanvasRenderable extends Renderable {
 		) {
 			const p = st.players[i]!;
 			const selected = i === st.variantIdx;
-			const bg = selected ? C.surface0 : C.base;
+			const hovered =
+				st.mouse.active &&
+				!st.showHelp &&
+				st.mouse.y === cy &&
+				st.mouse.x >= x &&
+				st.mouse.x < x + w;
+			st.inspectorVariantRects.push({
+				x,
+				y: cy,
+				w,
+				variantIdx: i,
+			});
+			const bg = selected
+				? hovered
+					? C.surface1
+					: C.surface0
+				: hovered
+					? C.rangeTint
+					: C.base;
 			buf.fillRect(x, cy, w, 1, bg);
-			const prefix = selected ? "▸" : " ";
+			const prefix = selected ? "▸" : hovered ? "›" : " ";
 			const status = p.isDone ? "✓" : "·";
 			const left = `${prefix}${i + 1} ${p.trace.variant.name}`;
 			const right = `${status} ${fmtNum(p.totalSteps)}`;
@@ -884,7 +1107,11 @@ export class DemoCanvasRenderable extends Renderable {
 				x,
 				cy,
 				w - right.length - 1,
-				selected ? C.bright : C.text,
+				selected
+					? C.bright
+					: hovered
+						? C.lavender
+						: C.text,
 				bg,
 			);
 			drawTextClamped(
@@ -1159,11 +1386,32 @@ export class DemoCanvasRenderable extends Renderable {
 			const v = p.trace.variant;
 			const ev = p.currentEvent;
 			const isSelected = idx === st.variantIdx;
-			const borderCol = p.isDone
-				? C.green
-				: isSelected
-					? C.blue
-					: C.surface1;
+			const isHovered =
+				st.mouse.active &&
+				!st.showHelp &&
+				st.mouse.x >= cx &&
+				st.mouse.x < cx + cw &&
+				st.mouse.y >= cy &&
+				st.mouse.y < cy + ch;
+			const pulse =
+				0.5 + 0.5 * Math.sin(st.animTime * 3.0 + idx);
+			const borderCol = isHovered
+				? p.isDone
+					? C.teal
+					: C.sky
+				: p.isDone
+					? lerpRgba(
+							C.green,
+							C.teal,
+							pulse * 0.3,
+						)
+					: isSelected
+						? lerpRgba(
+								C.blue,
+								C.lavender,
+								pulse * 0.45,
+							)
+						: C.surface1;
 
 			this.state.raceCellRects.push({
 				x: cx,
@@ -1211,24 +1459,38 @@ export class DemoCanvasRenderable extends Renderable {
 					? ` #${rankPos + 1} ✓`
 					: "";
 			const title = ` ${idx + 1}:${v.name}${rankBadge} `;
+			const inspectHint =
+				isHovered && cw >= 28 ? " ▸ inspect " : "";
 			drawTextClamped(
 				buf,
 				title,
 				cx + 1,
 				cy,
-				cw - 2,
+				Math.max(0, cw - 2 - inspectHint.length),
 				p.isDone
 					? C.green
-					: isSelected
+					: isHovered || isSelected
 						? C.bright
 						: C.blue,
 				C.base,
 			);
+			if (inspectHint.length > 0) {
+				drawTextClamped(
+					buf,
+					inspectHint,
+					cx + cw - 1 - inspectHint.length,
+					cy,
+					inspectHint.length,
+					C.sky,
+					C.base,
+				);
+			}
 
 			// Sub-header stats row
 			const innerW = cw - 2;
 			const statsY = cy + 1;
-			buf.fillRect(cx + 1, statsY, innerW, 1, C.mantle);
+			const statsBg = isHovered ? C.surface0 : C.mantle;
+			buf.fillRect(cx + 1, statsY, innerW, 1, statsBg);
 			const tagLeft = `${v.partition}/${v.pivot}${v.cutoff > 0 ? `/M${v.cutoff}` : ""}${v.execution === "parallel" ? `/${v.threads}t` : ""}`;
 			const tagRight = `c:${fmtNum(ev.comparisons)} s:${fmtNum(ev.swaps)} d:${ev.depth}`;
 			drawTextClamped(
@@ -1237,8 +1499,8 @@ export class DemoCanvasRenderable extends Renderable {
 				cx + 1,
 				statsY,
 				Math.max(0, innerW - tagRight.length - 1),
-				C.subtext0,
-				C.mantle,
+				isHovered ? C.text : C.subtext0,
+				statsBg,
 			);
 			drawTextClamped(
 				buf,
@@ -1247,13 +1509,22 @@ export class DemoCanvasRenderable extends Renderable {
 				statsY,
 				tagRight.length,
 				C.text,
-				C.mantle,
+				statsBg,
 			);
 
 			// Bars
 			const barsY = cy + 2;
 			const barsH = Math.max(1, ch - 4);
-			drawBars(buf, cx + 1, barsY, innerW, barsH, p, false);
+			drawBars(
+				buf,
+				cx + 1,
+				barsY,
+				innerW,
+				barsH,
+				p,
+				false,
+				st,
+			);
 
 			// Bottom mini progress strip inside cell
 			const progY = cy + ch - 2;
@@ -1276,6 +1547,10 @@ export class DemoCanvasRenderable extends Renderable {
 				p.isDone ? C.green : C.blue,
 				C.surface1,
 				C.mantle,
+				p.isDone ? C.teal : C.sky,
+				!p.isDone && st.playing
+					? st.animTime + idx * 0.25
+					: -1,
 			);
 			drawTextClamped(
 				buf,
@@ -1320,52 +1595,158 @@ export class DemoCanvasRenderable extends Renderable {
 
 		const leftLbl =
 			st.playDir === 1 ? " ⏱ TIMELINE " : " ⏪ REWIND  ";
-		const rightLbl = ` ${fmtNum(curStep)} / ${fmtNum(maxStep)} (${((curStep / maxStep) * 100).toFixed(1)}%) `;
+		const baseRightLbl = ` ${fmtNum(curStep)} / ${fmtNum(maxStep)} (${((curStep / maxStep) * 100).toFixed(1)}%) `;
+		// Reserve a stable width so hovering never shifts the scrubber track!
+		const rightW = Math.max(baseRightLbl.length, 24);
 		const barX = x + leftLbl.length;
-		const barW = Math.max(8, w - leftLbl.length - rightLbl.length);
+		const barW = Math.max(8, w - leftLbl.length - rightW);
 
 		this.state.scrubberRect = { x: barX, y, w: barW };
 
+		const hoverScrub =
+			st.mouse.active &&
+			!st.showHelp &&
+			st.mouse.y === y &&
+			st.mouse.x >= barX &&
+			st.mouse.x < barX + barW;
+		const hoverDx = hoverScrub ? st.mouse.x - barX : -1;
+
+		const allDone =
+			st.players.length > 0 &&
+			st.players.every((p) => p.isDone);
+		const fillStart =
+			allDone && st.playDir === 1
+				? C.green
+				: st.playDir === 1
+					? C.blue
+					: C.mauve;
+		const fillEnd =
+			allDone && st.playDir === 1
+				? C.teal
+				: st.playDir === 1
+					? C.sky
+					: C.flamingo;
+
+		const lblPulse = st.playing
+			? 0.5 + 0.5 * Math.sin(st.animTime * 4.5)
+			: 0;
 		drawTextClamped(
 			buf,
 			leftLbl,
 			x,
 			y,
 			leftLbl.length,
-			st.playDir === 1 ? C.blue : C.yellow,
+			lerpRgba(
+				st.playDir === 1 ? C.blue : C.yellow,
+				C.bright,
+				lblPulse * 0.28,
+			),
 			C.mantle,
 		);
+
 		const ratio = Math.max(0, Math.min(1, curStep / maxStep));
 		const knob = Math.min(
 			barW - 1,
 			Math.round(ratio * (barW - 1)),
 		);
+		const shimmerPos =
+			st.playing && knob > 2
+				? st.playDir === 1
+					? ((st.animTime * 1.15) % 1.35) *
+							knob -
+						1.5
+					: (1 - ((st.animTime * 1.15) % 1.35)) *
+						knob
+				: -100;
+		const knobPulse = 0.5 + 0.5 * Math.sin(st.animTime * 5.0);
+		const knobCol = st.mouse.draggingScrubber
+			? C.bright
+			: hoverScrub
+				? C.yellow
+				: lerpRgba(
+						C.yellow,
+						C.bright,
+						st.playing
+							? knobPulse * 0.4
+							: 0.1,
+					);
+
 		for (let dx = 0; dx < barW; dx++) {
-			if (dx === knob)
+			const cellX = barX + dx;
+			const gradT = barW > 1 ? dx / (barW - 1) : 0;
+
+			if (dx === knob) {
+				const ch =
+					st.playing ||
+					hoverScrub ||
+					st.mouse.draggingScrubber
+						? "◆"
+						: "●";
 				buf.setCell(
-					barX + dx,
+					cellX,
 					y,
-					"●",
-					C.yellow,
-					C.mantle,
+					ch,
+					knobCol,
+					hoverScrub ? C.surface0 : C.mantle,
 				);
-			else if (dx < knob)
+			} else if (dx === hoverDx) {
 				buf.setCell(
-					barX + dx,
+					cellX,
+					y,
+					"▲",
+					C.lavender,
+					C.surface0,
+				);
+			} else if (dx < knob) {
+				let col = lerpRgba(fillStart, fillEnd, gradT);
+				if (shimmerPos > -50) {
+					const dist = Math.abs(dx - shimmerPos);
+					if (dist < 4.5) {
+						col = lerpRgba(
+							col,
+							C.bright,
+							(1 - dist / 4.5) *
+								0.55,
+						);
+					}
+				}
+				if (Math.abs(dx - knob) === 1) {
+					col = lerpRgba(col, C.yellow, 0.35);
+				}
+				const inHoverPreview =
+					hoverDx >= 0 && dx > hoverDx;
+				buf.setCell(
+					cellX,
 					y,
 					"━",
-					C.blue,
+					inHoverPreview
+						? lerpRgba(
+								col,
+								C.surface2,
+								0.45,
+							)
+						: col,
 					C.mantle,
 				);
-			else
+			} else {
+				const inHoverPreview =
+					hoverDx >= 0 && dx < hoverDx;
 				buf.setCell(
-					barX + dx,
+					cellX,
 					y,
-					"─",
-					C.surface1,
+					inHoverPreview ? "━" : "─",
+					inHoverPreview
+						? lerpRgba(
+								C.lavender,
+								C.surface1,
+								0.35,
+							)
+						: C.surface1,
 					C.mantle,
 				);
+			}
 		}
+
 		// In race mode, mark completion milestones of faster variants
 		if (st.mode === "race" && maxStep > 0) {
 			for (let i = 0; i < st.players.length; i++) {
@@ -1377,7 +1758,7 @@ export class DemoCanvasRenderable extends Renderable {
 							(barW - 1),
 					),
 				);
-				if (mx !== knob)
+				if (mx !== knob && mx !== hoverDx)
 					buf.setCell(
 						barX + mx,
 						y,
@@ -1388,15 +1769,30 @@ export class DemoCanvasRenderable extends Renderable {
 			}
 		}
 
-		drawTextClamped(
-			buf,
-			rightLbl,
-			barX + barW,
-			y,
-			rightLbl.length,
-			C.text,
-			C.mantle,
-		);
+		if (hoverDx >= 0) {
+			const hRatio = hoverDx / Math.max(1, barW - 1);
+			const hStep = Math.round(hRatio * maxStep);
+			const previewLbl = ` → ${fmtNum(hStep)} / ${fmtNum(maxStep)} (${(hRatio * 100).toFixed(0)}%) `;
+			drawTextClamped(
+				buf,
+				previewLbl.padStart(rightW),
+				barX + barW,
+				y,
+				rightW,
+				C.sky,
+				C.mantle,
+			);
+		} else {
+			drawTextClamped(
+				buf,
+				baseRightLbl.padStart(rightW),
+				barX + barW,
+				y,
+				rightW,
+				C.text,
+				C.mantle,
+			);
+		}
 	}
 
 	private renderFooter(
@@ -1450,12 +1846,22 @@ export class DemoCanvasRenderable extends Renderable {
 		const msg =
 			this.state.statusMessage ||
 			"Press ? for color legend & controls · Click timeline to scrub";
+		const active =
+			this.state.playing || this.state.nativeBenchRunning;
+		const dotPulse =
+			0.5 + 0.5 * Math.sin(this.state.animTime * 5.0);
+		const dotCol = this.state.nativeBenchRunning
+			? lerpRgba(C.yellow, C.peach, dotPulse)
+			: active
+				? lerpRgba(C.teal, C.sky, dotPulse)
+				: C.overlay0;
+		buf.setCell(x + 1, y + 1, active ? "●" : "○", dotCol, C.crust);
 		drawTextClamped(
 			buf,
 			` ${msg}`,
-			x,
+			x + 2,
 			y + 1,
-			w,
+			w - 2,
 			this.state.nativeBenchRunning ? C.yellow : C.overlay0,
 			C.crust,
 		);

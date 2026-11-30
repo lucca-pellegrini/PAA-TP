@@ -292,4 +292,104 @@ describe("Quicksort OpenTUI Demo", () => {
 			await setup.dispose();
 		}
 	});
+
+	test("Mouse hover & click reactivity works across scrubber, race cards, header pills, and single bars", async () => {
+		const setup = await createTestRenderer({
+			width: 140,
+			height: 40,
+		});
+		try {
+			const ctrl = new DemoController(setup.renderer, {
+				files: SYNTHETIC_SUITES,
+				initialFileIdx: 0,
+				maxN: 80,
+				initialMode: "race",
+				autoPlay: false,
+			});
+
+			await setup.renderOnce();
+			expect(ctrl.state.scrubberRect.w).toBeGreaterThan(20);
+			expect(
+				ctrl.state.raceCellRects.length,
+			).toBeGreaterThan(1);
+
+			// 1. Hover scrubber: shows preview arrow without seeking
+			const sc = ctrl.state.scrubberRect;
+			const midX = sc.x + Math.floor(sc.w / 2);
+			ctrl.handleMouseMove({
+				type: "move",
+				x: midX,
+				y: sc.y,
+			} as never);
+			await setup.renderOnce();
+			const scrubHoverFrame = setup.captureCharFrame();
+			expect(scrubHoverFrame).toContain("▲");
+			expect(scrubHoverFrame).toContain("→ ");
+			expect(ctrl.state.players[0]!.step).toBe(0);
+
+			// 2. Hover race card: shows inspect hint
+			const cell1 = ctrl.state.raceCellRects[1]!;
+			ctrl.handleMouseMove({
+				type: "move",
+				x: cell1.x + 4,
+				y: cell1.y + 2,
+			} as never);
+			await setup.renderOnce();
+			const raceHoverFrame = setup.captureCharFrame();
+			expect(raceHoverFrame).toContain("▸ inspect");
+
+			// 3. Click header mode pill -> toggles to single view
+			const hm = ctrl.state.headerModeRect;
+			ctrl.handleMouse({
+				type: "down",
+				x: hm.x + 1,
+				y: hm.y,
+			} as never);
+			await setup.renderOnce();
+			expect(ctrl.state.mode).toBe("single");
+
+			// 4. Hover over bar chart in Single view -> shows live arr[idx] = val readout
+			ctrl.handleMouseMove({
+				type: "move",
+				x: 20,
+				y: 10,
+			} as never);
+			await setup.renderOnce();
+			const singleHoverFrame = setup.captureCharFrame();
+			expect(singleHoverFrame).toContain("arr[");
+
+			// 5. Click second variant row in Inspector -> selects variant 1
+			expect(
+				ctrl.state.inspectorVariantRects.length,
+			).toBeGreaterThan(1);
+			const row1 = ctrl.state.inspectorVariantRects[1]!;
+			ctrl.handleMouse({
+				type: "down",
+				x: row1.x + 2,
+				y: row1.y,
+			} as never);
+			await setup.renderOnce();
+			expect(ctrl.state.variantIdx).toBe(1);
+
+			// 6. Click & drag scrubber -> seeks and clears draggingScrubber on up
+			ctrl.handleMouse({
+				type: "down",
+				x: midX,
+				y: sc.y,
+			} as never);
+			expect(ctrl.state.mouse.draggingScrubber).toBe(true);
+			expect(
+				ctrl.state.players[ctrl.state.variantIdx]!
+					.step,
+			).toBeGreaterThan(0);
+			ctrl.handleMouse({
+				type: "up",
+				x: midX,
+				y: sc.y,
+			} as never);
+			expect(ctrl.state.mouse.draggingScrubber).toBe(false);
+		} finally {
+			await setup.dispose();
+		}
+	});
 });
