@@ -4,7 +4,7 @@
 [![Código testado em C23](https://img.shields.io/badge/C-23-a8b9cc.svg?logo=c)](https://en.cppreference.com/c/23)
 [![Parser Flex](https://img.shields.io/badge/Flex-2.6.4-4b8bbe.svg?logo=gnu)](https://github.com/westes/flex)
 [![Parser GNU Bison](https://img.shields.io/badge/GNU_Bison-3.8.2-a42e2b.svg?logo=gnu)](https://www.gnu.org/software/bison/)
-[![Cobertura com kcov](https://img.shields.io/badge/kcov-v43-2ea44f.svg)](https://simonkagstrom.github.io/kcov/)
+[![Cobertura Clang/LLVM](https://img.shields.io/badge/LLVM_Coverage-llvm--cov-2ea44f.svg?logo=llvm)](https://clang.llvm.org/docs/SourceBasedCodeCoverage.html)
 [![Instrumentação LLVM](https://img.shields.io/badge/LLVM-23.1.5-262d3a.svg?logo=llvm)](https://llvm.org/)
 
 Este diretório isola toda a suíte de testes automatizados do projeto, escrita em
@@ -28,17 +28,21 @@ make test
 mise run test
 ```
 
-Para auditar a cobertura de código sobre os testes unitários em Zig e a execução
-completa das simulações em [simulations/README.md](../simulations/README.md),
-utilize `make cov` ou `mise run cov`. Nesse fluxo, [build.zig](build.zig) aceita
-as opções `-Dcov-lib` e `-Dprofile-rt` para vincular a biblioteca estática
-pré-instrumentada pelo Clang ao runtime de perfil LLVM e instalar o binário de
-testes, que é então executado sob o kcov junto ao executável principal.
+Para auditar a cobertura de código baseada em fonte sobre os testes unitários em
+Zig e a execução completa das simulações em
+[simulations/README.md](../simulations/README.md), utilize `mise run cov` (ou o
+alias `mise run coverage`). Nesse fluxo, [build.zig](build.zig) aceita as opções
+`-Dcov-lib` e `-Dprofile-rt` para vincular a biblioteca estática instrumentada
+pelo Clang (`-fprofile-instr-generate -fcoverage-mapping`) ao runtime de perfil
+LLVM; em seguida, os perfis `.profraw` gerados pelo executor de testes e pelo
+binário principal sobre todas as simulações são consolidados via `llvm-profdata`
+e renderizados com `llvm-cov` em relatórios HTML navegáveis sob
+`build/coverage/merged/index.html`.
 
 ```bash
-make cov
-# ou via mise:
 mise run cov
+# ou:
+mise run coverage
 ```
 
 ## Organização das Suítes

@@ -72,7 +72,13 @@ máximos, contagens de operações, confirmação de ordenação (`sorted_ok`) e
 sinalização de acionamento do limite de profundidade (`depth_exceeded`). Caso
 deseje desativar a interface de terminal opcional e utilizar apenas a barra de
 progresso padrão em `stderr`, basta acrescentar `--no-tui` antes do caminho do
-arquivo `.qs`.
+arquivo `.qs`. Para inspecionar todos os resultados imediatamente ao fim da
+execução, passe `--summary` (ou `-S`) — ou utilize o atalho
+`mise run qs <arquivo.qs>`: com o plugin OpenTUI disponível, abre-se um
+explorador interativo de resultados no terminal (tabela ordenável, barras de
+comparação e gráfico em Braille); na ausência da TUI ou com `--no-tui`, o
+programa imprime uma tabela CSV alinhada e exaustiva diretamente em `stdout`
+sem exigir gravação em disco.
 
 Para reproduzir integralmente todas as baterias experimentais do artigo e
 compilar o PDF final no modelo SBC (`report/main.pdf`, utilizando `latexmk` com
@@ -86,9 +92,12 @@ make report
 O artigo científico e suas fontes bibliográficas encontram-se em
 `report/main.tex` e `report/references.bib`. Novos testes ou massas de entrada
 solicitadas na defesa prática podem ser executados sem alterar nem recompilar o
-código C, bastando criar ou adaptar um arquivo `.qs` em `simulations/` e
-passá-lo como argumento para `./quicksort`. Todos os alvos disponíveis e
-variáveis configuráveis podem ser consultados com `make help`.
+código C, bastando criar ou adaptar um arquivo `.qs` em `simulations/` — a
+começar pelo modelo comentado em português
+[simulations/00_defesa_playground.qs](simulations/00_defesa_playground.qs),
+pronto para execução interativa via `mise run qs simulations/00_defesa_playground.qs`
+ou `./quicksort --summary simulations/00_defesa_playground.qs`. Todos os alvos
+disponíveis e variáveis configuráveis podem ser consultados com `make help`.
 
 # Recursos Adicionais e Extensões
 
@@ -121,12 +130,13 @@ em bibliotecas compartilhadas `.so` e listagens assembly Intel `.s` via `clang`
 e `dlopen` (`simulations/jit_assembly.qs`).
 
 O projeto dispõe ainda de suíte de testes unitários e de fuzzing em Zig
-([tests/README.md](tests/README.md)), cobertura de código integrada via kcov
-(`make cov`), compilação com otimização guiada por perfil via LLVM (`make pgo`),
-plugin opcional de monitoramento em OpenTUI ([tui/README.md](tui/README.md)),
-visualizador interativo em 60fps para acompanhar passo a passo ou em corrida
-qualquer simulação ([tui/demo/README.md](tui/demo/README.md)) e apresentação
-animada no terminal em português
+([tests/README.md](tests/README.md)), cobertura de código baseada em fonte via
+Clang/LLVM (`mise run cov`), compilação com otimização guiada por perfil via
+LLVM (`mise run pgo`), plugin opcional de monitoramento e explorador interativo
+de resultados em OpenTUI ([tui/README.md](tui/README.md)), visualizador
+interativo em 60fps para acompanhar passo a passo ou em corrida qualquer
+simulação ([tui/demo/README.md](tui/demo/README.md)) e apresentação animada no
+terminal em português
 ([tui/presentation/README.md](tui/presentation/README.md)). Na microarquitetura
 AMD Zen 3, a correlação entre os contadores de hardware e as listagens assembly
 geradas dinamicamente evidencia o chamado _paradoxo do preditor de desvios_: em
@@ -138,11 +148,12 @@ alteram diretamente o IPC medido.
 
 A documentação detalhada de cada subsistema encontra-se distribuída junto ao seu
 respectivo código-fonte. A linguagem declarativa `.qs`, o parser reentrante em
-Flex e Bison, a álgebra vetorial e o catálogo das dezoito suítes experimentais
+Flex e Bison, a álgebra vetorial e o catálogo das dezenove suítes experimentais
 estão descritos em [simulations/README.md](simulations/README.md). A suíte de
 testes unitários, adversariais e de fuzzing em Zig 0.17.1, acompanhada do fluxo
-de cobertura com kcov, é detalhada em [tests/README.md](tests/README.md). A
-camada de terminal em OpenTUI (com o plugin dinâmico carregado via `dlopen` e o
+de cobertura baseada em fonte com Clang/LLVM, é detalhada em
+[tests/README.md](tests/README.md). A camada de terminal em OpenTUI (com o
+plugin dinâmico carregado via `dlopen`, o explorador interativo `--summary` e o
 fallback automático para a barra de progresso em [src/pbar.c](src/pbar.c)) está
 documentada em [tui/README.md](tui/README.md), enquanto o visualizador
 interativo em 60fps conectado ao kernel C23 via `bun:ffi` e a apresentação
@@ -159,10 +170,10 @@ lexer Pygments para o `minted` e o funcionamento de
 [![GNU Make](https://img.shields.io/badge/GNU_Make-4.4.1-a42e2b.svg?logo=gnu)](https://www.gnu.org/software/make/)
 [![ccache](https://img.shields.io/badge/ccache-4.14.3-2ea44f.svg)](https://ccache.dev/)
 [![LLVM PGO](https://img.shields.io/badge/LLVM_PGO-llvm--profdata-262d3a.svg?logo=llvm)](https://clang.llvm.org/docs/UsersManual.html#profile-guided-optimization)
-[![kcov](https://img.shields.io/badge/kcov-v43-2ea44f.svg)](https://simonkagstrom.github.io/kcov/)
+[![LLVM Coverage](https://img.shields.io/badge/LLVM_Coverage-llvm--cov-2ea44f.svg?logo=llvm)](https://clang.llvm.org/docs/SourceBasedCodeCoverage.html)
 [![Doxygen](https://img.shields.io/badge/Doxygen-1.18.0-2c4aa8.svg?logo=doxygen)](https://www.doxygen.nl/)
 [![clang-format](https://img.shields.io/badge/clang--format-Linux_Kernel_Style-262d3a.svg?logo=llvm)](https://clang.llvm.org/docs/ClangFormat.html)
-[![EditorConfig](https://img.shields.io/badge/EditorCondig-.editorconfig-fefefe.svg?logo=editorconfig)](https://editorconfig.org/)
+[![EditorConfig](https://img.shields.io/badge/EditorConfig-.editorconfig-fefefe.svg?logo=editorconfig)](https://editorconfig.org/)
 [![Podman](https://img.shields.io/badge/Podman-Arch_Linux-892ca0.svg?logo=podman)](https://podman.io/)
 [![Git](https://img.shields.io/badge/Git-VCS-f05032.svg?logo=git)](https://git-scm.com/)
 
@@ -171,23 +182,50 @@ ferramentas transversais de engenharia de software e reprodutibilidade. O
 [Makefile](Makefile) orquestra a compilação com Clang, Full LTO e o vinculador
 LLD, detecta automaticamente o ccache para acelerar recompilações incrementais e
 gera a base de compilação para ferramentas de análise estática por meio de
-`make compiledb`. Para otimização guiada por perfil, o alvo `make pgo` compila o
-binário instrumentado, treina sobre as suítes exploratórias em
+`make compiledb`. Para otimização guiada por perfil, a tarefa `mise run pgo`
+compila o binário instrumentado, treina sobre as suítes exploratórias em
 [simulations/README.md](simulations/README.md), consolida os perfis com
 `llvm-profdata` e reconstrói o executável principal usando o perfil coletado. A
-auditoria de cobertura de código (`make cov` ou `make coverage`) combina o kcov
-e a instrumentação Clang/LLVM tanto sobre a bateria de testes quanto sobre todas
-as simulações.
+auditoria de cobertura de código (`mise run cov` ou `mise run coverage`) emprega
+instrumentação baseada em fonte do Clang/LLVM (`-fprofile-instr-generate` e
+`-fcoverage-mapping`) tanto sobre a bateria de testes quanto sobre todas as
+simulações, consolidando o relatório HTML em `build/coverage/merged/index.html`
+via `llvm-profdata` e `llvm-cov`.
 
 No âmbito de documentação, estilo e isolamento de ambiente, o arquivo
 [Doxyfile](Doxyfile) configura o Doxygen em português para gerar a referência
 HTML navegável do código C23 via `doxygen` ou `mise run docs`. A formatação
 uniforme segue o estilo do kernel Linux (tabulações de 8 colunas e limite de 100
 caracteres), aplicado com `make fmt` ou `mise run fmt` sobre
-[.clang-format](.clang-format) e [.editorconfig](.editorconfig). Por último, o
-[Containerfile](Containerfile) define uma imagem enxuta baseada em Arch Linux
-com apenas mise e Git, o que viabiliza a reprodução integral do projeto em
-ambiente isolado via Docker ou Podman.
+[.clang-format](.clang-format) e [.editorconfig](.editorconfig).
+
+### Execução em Contêiner Isolado (Podman / Docker)
+
+O arquivo [Containerfile](Containerfile) define uma imagem mínima baseada em
+Arch Linux contendo apenas o gerenciador `mise` pré-instalado (com
+`MISE_TRUSTED_CONFIG_PATHS=/work`), delegando ao próprio `mise` o download sob
+demanda das ferramentas exatas de cada tarefa. Isso permite compilar, testar e
+executar simulações em um ambiente limpo e isolado via Podman ou Docker sem
+instalar compiladores nem runtimes no hospedeiro.
+
+```bash
+# Construir a imagem base (substitua podman por docker se preferir)
+podman build -t paa-quicksort -f Containerfile .
+
+# Compilar, executar testes ou abrir o explorador interativo no contêiner
+# (em sistemas com SELinux, mantenha o sufixo :Z no volume do repositório;
+# o volume nomeado paa-mise preserva o cache de ferramentas entre execuções)
+podman run --rm -it \
+    -v "$PWD:/work:Z" \
+    -v paa-mise:/root/.local/share/mise \
+    paa-quicksort mise run test
+
+# Exemplo: executar o playground da defesa com TUI interativa no contêiner
+podman run --rm -it \
+    -v "$PWD:/work:Z" \
+    -v paa-mise:/root/.local/share/mise \
+    paa-quicksort mise run qs simulations/00_defesa_playground.qs
+```
 
 ## Gerenciamento de Dependências com `mise-en-place`
 
@@ -204,8 +242,9 @@ orquestra todas as tarefas do repositório — incluindo os próprios alvos do
 `mise run fmt`), além de fluxos com cadeias de ferramentas dedicadas como os
 testes em Zig (`mise run test`), a cobertura de código baseada em fonte via
 Clang/LLVM (`mise run cov`), a compilação com PGO (`mise run pgo`), a geração
-de documentação com Doxygen (`mise run docs`) e a interface/apresentação em
-OpenTUI (`mise run tui`, `mise run demo` e `mise run present`).
+de documentação com Doxygen (`mise run docs`), a execução com resumo interativo
+(`mise run qs`) e a interface/apresentação em OpenTUI (`mise run tui`,
+`mise run demo` e `mise run present`).
 
 Como cada ferramenta é declarada apenas no escopo das tarefas que realmente a
 utilizam, executar o projeto via `mise` é a abordagem recomendada: basta

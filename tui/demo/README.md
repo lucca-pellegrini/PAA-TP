@@ -43,7 +43,7 @@ make demo
 mise run demo
 
 # Executando sobre um arquivo .qs e parâmetros específicos
-make demo SIM=simulations/tp_official.qs DEMO_ARGS="--race -d random_ds"
+make demo SIM=simulations/tp_official.qs DEMO_ARGS="--race -d random"
 bun tui/demo/index.ts --single -v hybrid_med3 --max-n 128 --paused
 ```
 
@@ -61,5 +61,16 @@ enquanto `[` e `]` saltam 5% do rastro completo e `0`, `G`, Home ou End levam
 instantaneamente ao estado inicial ou ao vetor ordenado final. As setas
 verticais (ou `+` e `-`) ajustam a taxa de operações por segundo, Tab ou `m`
 alternam entre os modos Single e Race, `?` exibe o painel de ajuda rápida e `q`
-ou Esc encerram o visualizador. Os testes automatizados do controlador e da
-ponte FFI ficam em [demo.test.ts](demo.test.ts).
+ou Esc encerram o visualizador.
+
+A interface oferece ainda suporte completo a mouse em modo SGR com animações
+discretas que preservam a densidade do layout: a barra temporal conta com
+gradiente animado, brilho contínuo e pré-visualização do passo sob o ponteiro
+(`▲`), além de permitir arrastar ou clicar para navegar diretamente pela linha
+do tempo. Os botões `SINGLE`/`RACE` e `PLAY`/`PAUSE` no cabeçalho respondem a
+cliques diretos; no modo Single, passar o ponteiro sobre as barras destaca a
+coluna e exibe `arr[idx] = val` enquanto as linhas do inspetor lateral permitem
+trocar de variante com um clique; no modo Race, pairar sobre um cartão realça
+sua borda com o indicador `▸ inspect` para abri-lo em detalhe, acompanhado de
+uma aura sutil de cursor e ondulações de clique. Os testes automatizados do
+controlador e da ponte FFI ficam em [demo.test.ts](demo.test.ts).

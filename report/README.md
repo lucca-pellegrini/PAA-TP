@@ -17,19 +17,25 @@ CSV diretamente no texto do manuscrito.
 
 ## Compilação Reproduzível do Artigo
 
-Na raiz do repositório, o alvo `make report` (ou `mise run report`) orquestra
-todo o pipeline sem intervenção manual. Primeiro compila o binário principal e
-executa as quatro baterias canônicas ([calibration_m.qs](../simulations/calibration_m.qs),
+Na raiz do repositório, o alvo `mise run report` (ou `make report`) orquestra
+todo o pipeline sem intervenção manual. Quando executado via `mise`, as tarefas
+`report:setup-tex` (incluindo atualização do `tlmgr` e instalação dos pacotes
+TeX Live no TinyTeX) e `report:setup-venv` (criação de `report/.venv` com
+Pygments e o lexer `.qs`) são provisionadas automaticamente antes da geração dos
+dados. O fluxo compila o binário principal, executa as quatro baterias canônicas
+([calibration_m.qs](../simulations/calibration_m.qs),
 [tp_official.qs](../simulations/tp_official.qs),
 [extensions_pdq.qs](../simulations/extensions_pdq.qs) e
 [jit_assembly.qs](../simulations/jit_assembly.qs)) e grava os respectivos
 arquivos CSV junto aos descritores de hardware produzidos por `--sysinfo-csv` e
-`--sysinfo-tex`. Em seguida, extrai as listagens assembly Intel x86-64 via
-Clang, processa os CSVs com [macros.awk](macros.awk) para gerar as macros
-numéricas em LaTeX e compila [main.tex](main.tex) com LuaLaTeX via `latexmk` sob
-`-shell-escape`. O PDF gerado incorpora inclusive os próprios arquivos
-[main.tex](main.tex) e [references.bib](references.bib) como anexos internos por
-meio do pacote `embedfile`.
+`--sysinfo-tex` — incluindo a tabela compacta `host_info.tex` emitida por
+[src/sysinfo.c](../src/sysinfo.c) com as flags exatas de compilação. Em seguida,
+extrai as listagens assembly Intel x86-64 via Clang, processa os CSVs com
+[macros.awk](macros.awk) para gerar as macros numéricas em LaTeX e compila
+[main.tex](main.tex) com LuaLaTeX via `latexmk` sob `-shell-escape`. O PDF
+gerado incorpora inclusive os próprios arquivos [main.tex](main.tex) e
+[references.bib](references.bib) como anexos internos por meio do pacote
+`embedfile`.
 
 ## Instalação do Pygments e do Lexer Customizado para o Minted
 
@@ -43,9 +49,10 @@ escritos na linguagem `.qs` sejam destacados corretamente, o pacote em
 `QsLexer` ([pygments_qs/qs_lexer.py](pygments_qs/qs_lexer.py)) no ponto de
 entrada `pygments.lexers`.
 
-O ambiente virtual local é criado diretamente a partir de
-[requirements.txt](requirements.txt) com uv (abordagem recomendada) ou com o par
-padrão venv e pip.
+O ambiente virtual local é criado automaticamente ao executar `mise run report`;
+caso prefira invocar `make report` diretamente sem `mise`, basta prepará-lo a
+partir de [requirements.txt](requirements.txt) com uv (abordagem recomendada) ou
+com o par padrão venv e pip.
 
 ```bash
 # Com uv (recomendado)
@@ -75,14 +82,15 @@ de definições LaTeX importado no preâmbulo de [main.tex](main.tex).
 
 Ao percorrer cada arquivo de entrada, regras condicionadas pelo nome do arquivo
 distinguem a tabela de hardware do hospedeiro e cada bateria experimental para
-acumular tempos, contagens de comparações, trocas, taxas de erros de predição
-de desvios, valores de IPC e estatísticas de integridade da ordenação. Para
-garantir aderência estrita à tipografia científica em português sem conflitar com
-o modo matemático nem com as colunas do `siunitx`, as funções internas de
-formatação aplicam separadores de milhares `\,` e vírgula decimal protegida
-`{,}`. Por fim, no bloco `END`, o script emite dezenas de comandos
-`\newcommand` para a memória RAM detectada, o total de configurações, o
-percentual de ordenação validada, o tamanho do buffer de expurgo de cache e cada
-métrica comparativa, de modo que qualquer nova execução das simulações atualiza
-automaticamente tanto os gráficos e tabelas quanto cada número citado na prosa
-do artigo.
+acumular tempos, contagens de comparações, trocas, movimentações de elementos,
+taxas de erros de predição de desvios, valores de IPC, acelerações, eficiência
+paralela e estatísticas de integridade da ordenação. Para garantir aderência
+estrita à tipografia científica em português sem conflitar com o modo matemático
+nem com as colunas do `siunitx`, as funções internas de formatação aplicam
+separadores de milhares `\,` e vírgula decimal protegida `{,}`. Por fim, no
+bloco `END`, o script emite dezenas de comandos `\newcommand` para a memória RAM
+detectada, o total de configurações, o percentual de ordenação validada, o
+tamanho do buffer de expurgo de cache e cada métrica comparativa (inclusive
+trocas, movimentações e escalonamento paralelo na `Tabela 2`), de modo que
+qualquer nova execução das simulações atualiza automaticamente tanto os gráficos
+e tabelas quanto cada número citado na prosa do artigo.

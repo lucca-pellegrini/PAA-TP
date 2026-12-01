@@ -58,7 +58,7 @@ compila o kernel sob demanda em uma biblioteca compartilhada via Clang e a
 carrega dinamicamente por `dlopen`. Por fim, o bloco `benchmark` cruza as listas
 de conjuntos de dados e variantes, seleciona as métricas coletadas (tempo
 monotônico, comparações, trocas, movimentações, ciclos, instruções, desvios,
-erros de predição e faltas na cache L1d), aponta o arquivo CSV em `output` e
+erros de predição e faltas na cache L1d), aponta o arquivo CSV em `output_csv` e
 habilita opcionalmente a gravação das listagens assembly Intel via `emit_asm`.
 
 ### Geradores e Álgebra Vetorial
@@ -77,7 +77,17 @@ entre 0,0 e 1,0.
 
 ## Catálogo de Simulações
 
-As quatorze suítes numeradas atuam como bateria exploratória e conjunto de
+Como ponto de partida didático para a defesa prática, o arquivo
+[00_defesa_playground.qs](00_defesa_playground.qs) funciona como um guia
+comentado em português cobrindo todos os blocos da linguagem (`host`, `let`,
+`dataset`, `variant` e `benchmark`), operadores algébricos, políticas de pivô,
+esquemas de partição, modos de execução e métricas. Por padrão, ele omite
+`output_csv` para manter o repositório limpo durante edições ao vivo e foi
+pensado para uso imediato com `mise run qs simulations/00_defesa_playground.qs`
+ou `./quicksort --summary simulations/00_defesa_playground.qs`, exibindo os
+resultados completos assim que a bateria termina.
+
+As quatorze suítes numeradas seguintes atuam como bateria exploratória e conjunto de
 treino para a cobertura de código e para a otimização guiada por perfil, a fim
 de exercitar cada produção da gramática e cada caminho de execução do kernel. O
 teste mínimo de fumaça em [01_minimal.qs](01_minimal.qs) valida Hoare com
