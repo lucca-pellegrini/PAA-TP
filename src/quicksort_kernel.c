@@ -43,6 +43,12 @@
 
 #define QS_LOOP_PRAGMA QS_PRAGMA_UNROLL_PART QS_PRAGMA_VEC_PART
 
+#if defined(__OPTIMIZE__)
+#	define QS_ALWAYS_INLINE [[gnu::always_inline]]
+#else
+#	define QS_ALWAYS_INLINE
+#endif
+
 /// Limite máximo de tarefas paralelas pré-alocadas em `QsParallelShared`
 constexpr size_t QS_MAX_PARALLEL_TASKS = 256;
 /// Profundidade máxima na qual subpartições são despachadas ao pool de threads
@@ -106,7 +112,7 @@ qs_floor_log2(size_t n)
 	return log;
 }
 
-[[gnu::always_inline]] static inline bool
+QS_ALWAYS_INLINE static inline bool
 qs_cmp_lt(const int a, const int b, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	if (count_ops)
@@ -114,7 +120,7 @@ qs_cmp_lt(const int a, const int b, const QsOrder order, QsRunStats *const restr
 	return (order == QS_ORDER_ASC) ? (a < b) : (a > b);
 }
 
-[[gnu::always_inline]] static inline bool
+QS_ALWAYS_INLINE static inline bool
 qs_cmp_gt(const int a, const int b, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	if (count_ops)
@@ -122,7 +128,7 @@ qs_cmp_gt(const int a, const int b, const QsOrder order, QsRunStats *const restr
 	return (order == QS_ORDER_ASC) ? (a > b) : (a < b);
 }
 
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_swap(int *const a, int *const b, QsRunStats *const restrict stats, const bool count_ops)
 {
 	const int tmp = *a;
@@ -134,7 +140,7 @@ qs_swap(int *const a, int *const b, QsRunStats *const restrict stats, const bool
 	}
 }
 
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_move(int *const restrict dst, const int val, QsRunStats *const restrict stats, const bool count_ops)
 {
 	*dst = val;
@@ -153,7 +159,7 @@ qs_move(int *const restrict dst, const int val, QsRunStats *const restrict stats
  * @param stats Acumulador de estatísticas quando `count_ops` é verdadeiro
  * @param count_ops Habilita a contagem em tempo de compilação quando inlined
  */
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_sort3(int *const restrict arr, const size_t a, const size_t b, const size_t c, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	if (qs_cmp_lt(arr[b], arr[a], order, stats, count_ops))
@@ -165,7 +171,7 @@ qs_sort3(int *const restrict arr, const size_t a, const size_t b, const size_t c
 	}
 }
 
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_insertion_sort(int *const restrict arr, const size_t len, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	for (size_t i = 1; i < len; i++) {
@@ -195,7 +201,7 @@ qs_insertion_sort(int *const restrict arr, const size_t len, const QsOrder order
  * @param stats Acumulador de estatísticas
  * @param count_ops Habilita instrumentação de contagens
  */
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_binary_insertion_sort(int *const restrict arr, const size_t len, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	for (size_t i = 1; i < len; i++) {
@@ -223,7 +229,7 @@ qs_binary_insertion_sort(int *const restrict arr, const size_t len, const QsOrde
 	}
 }
 
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_shell_sort(int *const restrict arr, const size_t len, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	// Sequência empírica de passos de Ciura
@@ -251,7 +257,7 @@ qs_shell_sort(int *const restrict arr, const size_t len, const QsOrder order, Qs
 	}
 }
 
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_sift_down(int *const restrict arr, const size_t start, const size_t end, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	size_t root = start;
@@ -270,7 +276,7 @@ qs_sift_down(int *const restrict arr, const size_t start, const size_t end, cons
 	}
 }
 
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_heapsort(int *const restrict arr, const size_t len, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	if (len < 2)
@@ -283,7 +289,7 @@ qs_heapsort(int *const restrict arr, const size_t len, const QsOrder order, QsRu
 	}
 }
 
-[[gnu::always_inline]] static inline void
+QS_ALWAYS_INLINE static inline void
 qs_run_small_sort(int *const restrict arr, const size_t len, const QsSmallSort small, const QsOrder order, QsRunStats *const restrict stats,
 		  const bool count_ops)
 {
@@ -318,7 +324,7 @@ qs_run_small_sort(int *const restrict arr, const size_t len, const QsSmallSort s
  * @param count_ops Habilita instrumentação de contagens
  * @return Verdadeiro quando o subvetor termina ordenado dentro do orçamento, falso se abortado
  */
-[[gnu::always_inline]] static inline bool
+QS_ALWAYS_INLINE static inline bool
 qs_partial_insertion_sort(int *const restrict arr, const size_t len, const QsOrder order, QsRunStats *const restrict stats, const bool count_ops)
 {
 	if (len < 2)
@@ -364,7 +370,7 @@ qs_partial_insertion_sort(int *const restrict arr, const size_t len, const QsOrd
  * @param count_ops Habilita instrumentação de contagens
  * @return Índice do elemento escolhido como pivô
  */
-[[gnu::always_inline]] static inline size_t
+QS_ALWAYS_INLINE static inline size_t
 qs_select_pivot_idx(int *const restrict arr, const size_t low, const size_t high, const QsPivot pivot, const QsOrder order, QsRng *const restrict rng,
 		    QsRunStats *const restrict stats, const bool count_ops)
 {
@@ -410,7 +416,7 @@ qs_select_pivot_idx(int *const restrict arr, const size_t low, const size_t high
  * @param count_ops Habilita instrumentação de contagens
  * @return Limites das subpartições esquerda e direita geradas
  */
-[[gnu::always_inline]] static inline QsPartResult
+QS_ALWAYS_INLINE static inline QsPartResult
 qs_partition_hoare(int *const restrict arr, const size_t low, const size_t high, const QsConfig *const restrict cfg, QsRng *const restrict rng,
 		   QsRunStats *const restrict stats, const bool count_ops)
 {
@@ -449,7 +455,7 @@ qs_partition_hoare(int *const restrict arr, const size_t low, const size_t high,
 	};
 }
 
-[[gnu::always_inline]] static inline QsPartResult
+QS_ALWAYS_INLINE static inline QsPartResult
 qs_partition_lomuto(int *const restrict arr, const size_t low, const size_t high, const QsConfig *const restrict cfg, QsRng *const restrict rng,
 		    QsRunStats *const restrict stats, const bool count_ops)
 {
@@ -490,7 +496,7 @@ qs_partition_lomuto(int *const restrict arr, const size_t low, const size_t high
  * @param count_ops Habilita instrumentação de contagens
  * @return Limites das subpartições estritamente menor e maior que o pivô
  */
-[[gnu::always_inline]] static inline QsPartResult
+QS_ALWAYS_INLINE static inline QsPartResult
 qs_partition_three_way(int *const restrict arr, const size_t low, const size_t high, const QsConfig *const restrict cfg, QsRng *const restrict rng,
 		       QsRunStats *const restrict stats, const bool count_ops)
 {
@@ -542,7 +548,7 @@ qs_partition_three_way(int *const restrict arr, const size_t low, const size_t h
  * @param count_ops Habilita instrumentação de contagens
  * @return Limites das subpartições restantes, ou estrutura vazia quando já concluído
  */
-[[gnu::always_inline]] static inline QsPartResult
+QS_ALWAYS_INLINE static inline QsPartResult
 qs_partition_pdq(int *const restrict arr, const size_t low, const size_t high, const bool leftmost, const size_t bad_allowed,
 		 const QsConfig *const restrict cfg, QsRng *const restrict rng, QsRunStats *const restrict stats, const bool count_ops)
 {
@@ -676,7 +682,7 @@ qs_partition_pdq(int *const restrict arr, const size_t low, const size_t high, c
 	};
 }
 
-[[gnu::always_inline]] static inline QsPartResult
+QS_ALWAYS_INLINE static inline QsPartResult
 qs_partition_range(int *const restrict arr, const size_t low, const size_t high, const bool leftmost, const size_t bad_allowed,
 		   const QsConfig *const restrict cfg, QsRng *const restrict rng, QsRunStats *const restrict stats, const bool count_ops)
 {
@@ -706,7 +712,7 @@ qs_partition_range(int *const restrict arr, const size_t low, const size_t high,
  * @param count_ops Habilita instrumentação de contagens
  * @return Verdadeiro quando o intervalo já foi concluído e não exige particionamento
  */
-[[gnu::always_inline]] static inline bool
+QS_ALWAYS_INLINE static inline bool
 qs_check_leaf_or_fallback(int *const restrict arr, const size_t low, const size_t high, const size_t depth, const size_t introsort_limit,
 			  const QsConfig *const restrict cfg, QsRunStats *const restrict stats, const bool count_ops)
 {
@@ -856,7 +862,7 @@ qs_tail_counted(int *const restrict arr, size_t low, size_t high, size_t depth, 
  * @param count_ops Habilita instrumentação de contagens
  * @return Verdadeiro em sucesso, falso em falha de alocação da pilha
  */
-[[gnu::always_inline]] static inline bool
+QS_ALWAYS_INLINE static inline bool
 qs_iterative_impl(int *const restrict arr, const size_t n, const size_t introsort_limit, const size_t bad_allowed, const QsConfig *const restrict cfg,
 		  QsRng *const restrict rng, QsRunStats *const restrict stats, const bool count_ops)
 {

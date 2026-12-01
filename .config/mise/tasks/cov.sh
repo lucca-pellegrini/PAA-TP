@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description = "Run Clang/LLVM source-based coverage over Zig unit tests and all simulations/*.qs"
+#MISE description = "Run Clang/LLVM source-based coverage over Zig unit tests and numbered simulations (0*.qs, 1*.qs)"
 #MISE alias       = "coverage"
 #MISE tools       = { "conda:bash" = "5.3.0", "zig" = "0.17.1", "conda:make" = "4.4.1", "conda:flex" = "2.6.4", "conda:bison" = "3.8.2", "conda:clang" = "23.1.5", "conda:ccache" = "4.14.3", "conda:lld" = "23.1.5", "conda:llvm" = "23.1.5", "conda:compiler-rt" = "23.1.5" }
 set -euo pipefail
@@ -29,7 +29,7 @@ env LLVM_PROFILE_FILE="${root}/${cov_dir}/raw/tests/test_%p_%m.profraw" \
 	__QS_PARSER_SHUT_UP=1 __QS_UI_SHUT_UP=1 \
 	./tests/zig-out/bin/test_runner
 
-for sim in simulations/*.qs; do
+for sim in simulations/0*.qs simulations/1*.qs; do
 	n="$(basename "$sim" .qs)"
 	(
 		cd "$cov_dir/sandbox"

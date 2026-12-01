@@ -76,6 +76,8 @@ pub fn build(b: *std.Build) void {
     });
     tests.rdynamic = true;
     if (cov_lib != null) {
+        tests.use_llvm = true;
+        tests.use_lld = true;
         tests.forceUndefinedSymbol("__llvm_profile_runtime");
     }
 
